@@ -12,6 +12,7 @@ fn docs_path(client: &CuClient) -> Result<String, CliError> {
 /// Pure query-building for `doc search`'s filters, split out so it's testable without a mock
 /// server — each flag maps to a same-named query param only when given.
 #[allow(clippy::too_many_arguments)]
+#[must_use]
 pub fn build_search_query(
     parent_id: Option<&str>,
     parent_type: Option<i64>,
@@ -46,6 +47,13 @@ pub fn build_search_query(
     query
 }
 
+/// Searches the workspace's docs with the filters in `query`; `fetch_all` follows the cursor and
+/// merges every page.
+///
+/// # Errors
+///
+/// Returns [`CliError::Usage`] if the client has no workspace id, and any error from a page request
+/// (see [`merge_cursor_pages`]).
 pub async fn search(
     client: &CuClient,
     query: &[(String, String)],
@@ -59,6 +67,7 @@ pub async fn search(
 /// `--parent-type` merge into `data["parent"]["id"]`/`data["parent"]["type"]`, layered over
 /// whatever `--data` already had at `"parent"` (so `--data` can still supply other parent-object
 /// fields ClickUp accepts).
+#[must_use]
 pub fn build_create_body(mut data: Value, name: &str, parent_id: &str, parent_type: i64) -> Value {
     merge_flag(&mut data, "name", Some(name.to_string()));
     let mut parent = data.get("parent").cloned().unwrap_or_else(|| json!({}));
@@ -68,6 +77,12 @@ pub fn build_create_body(mut data: Value, name: &str, parent_id: &str, parent_ty
     data
 }
 
+/// Creates a doc from `data`.
+///
+/// # Errors
+///
+/// Returns [`CliError::Usage`] if the client has no workspace id, and any error from the request
+/// (see [`CuClient::request`]).
 pub async fn create(client: &CuClient, data: Value) -> Result<Value, CliError> {
     let path = docs_path(client)?;
     let response = client
@@ -76,6 +91,12 @@ pub async fn create(client: &CuClient, data: Value) -> Result<Value, CliError> {
     Ok(pass_through(response))
 }
 
+/// Fetches one doc.
+///
+/// # Errors
+///
+/// Returns [`CliError::Usage`] if the client has no workspace id, and any error from the request
+/// (see [`CuClient::request`]).
 pub async fn get(client: &CuClient, doc_id: &str) -> Result<Value, CliError> {
     let path = format!("{}/{doc_id}", docs_path(client)?);
     let response = client
@@ -84,6 +105,12 @@ pub async fn get(client: &CuClient, doc_id: &str) -> Result<Value, CliError> {
     Ok(pass_through(response))
 }
 
+/// Lists a doc's pages as a hierarchy of ids and names, without content.
+///
+/// # Errors
+///
+/// Returns [`CliError::Usage`] if the client has no workspace id, and any error from the request
+/// (see [`CuClient::request`]).
 pub async fn page_listing(
     client: &CuClient,
     doc_id: &str,
@@ -97,6 +124,12 @@ pub async fn page_listing(
     Ok(pass_through(response))
 }
 
+/// Fetches all of a doc's pages, with content.
+///
+/// # Errors
+///
+/// Returns [`CliError::Usage`] if the client has no workspace id, and any error from the request
+/// (see [`CuClient::request`]).
 pub async fn pages(
     client: &CuClient,
     doc_id: &str,
@@ -114,6 +147,12 @@ pub async fn pages(
     Ok(pass_through(response))
 }
 
+/// Fetches one page of a doc.
+///
+/// # Errors
+///
+/// Returns [`CliError::Usage`] if the client has no workspace id, and any error from the request
+/// (see [`CuClient::request`]).
 pub async fn page_get(
     client: &CuClient,
     doc_id: &str,
@@ -159,6 +198,12 @@ pub fn build_page_create_body(
     data
 }
 
+/// Creates a page in a doc from `data`.
+///
+/// # Errors
+///
+/// Returns [`CliError::Usage`] if the client has no workspace id, and any error from the request
+/// (see [`CuClient::request`]).
 pub async fn page_create(client: &CuClient, doc_id: &str, data: Value) -> Result<Value, CliError> {
     let path = format!("{}/{doc_id}/pages", docs_path(client)?);
     let response = client
@@ -190,6 +235,12 @@ pub fn build_page_update_body(
     data
 }
 
+/// Updates a doc page with the fields in `data`.
+///
+/// # Errors
+///
+/// Returns [`CliError::Usage`] if the client has no workspace id, and any error from the request
+/// (see [`CuClient::request`]).
 pub async fn page_update(
     client: &CuClient,
     doc_id: &str,
@@ -205,8 +256,9 @@ pub async fn page_update(
 
 fn depth_query(depth: Option<i64>) -> Vec<(String, String)> {
     depth
-        .map(|depth_value| vec![("max_page_depth".to_string(), depth_value.to_string())])
-        .unwrap_or_default()
+        .into_iter()
+        .map(|depth_value| ("max_page_depth".to_string(), depth_value.to_string()))
+        .collect()
 }
 
 #[cfg(test)]

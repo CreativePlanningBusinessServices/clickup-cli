@@ -8,6 +8,16 @@ use crate::config::{AccountEntry, Config};
 use crate::error::CliError;
 use crate::secrets::{AccountSecrets, SecretStore};
 
+/// Registers `alias` with a personal API `token`: validates the token against ClickUp, picks the
+/// workspace, then writes the config entry and stores the token.
+///
+/// # Errors
+///
+/// Returns any error from the validation requests (see [`CuClient::request`]). Returns
+/// [`CliError::Auth`] if ClickUp returns an empty user or workspace response, the token can see no
+/// workspaces, or the secret store fails. Returns [`CliError::Usage`] if `workspace_id_flag` is not
+/// one of the token's workspaces, the token can see several workspaces and none is selected, or the
+/// config cannot be loaded or saved.
 pub async fn add(
     config_path: &Path,
     store: &dyn SecretStore,
@@ -31,6 +41,10 @@ pub async fn add(
 
 /// OAuth variant of `add`: the browser/exchange steps live in the dispatcher; this
 /// testable half validates the exchanged token, picks the workspace, and persists.
+///
+/// # Errors
+///
+/// Returns the same errors as [`add`].
 #[allow(clippy::too_many_arguments)]
 pub async fn finish_oauth_add(
     config_path: &Path,
@@ -61,6 +75,11 @@ pub async fn finish_oauth_add(
 
 /// Returns the stored OAuth client id/secret so `account login` can re-run the browser
 /// flow. A personal-token account is a usage error — there is nothing to re-authorize.
+///
+/// # Errors
+///
+/// Returns [`CliError::Usage`] if `alias` is a personal-token account, [`CliError::Auth`] if no
+/// credentials are stored for `alias`, and any error from `store`.
 pub fn oauth_client_credentials(
     store: &dyn SecretStore,
     alias: &str,
@@ -81,6 +100,11 @@ pub fn oauth_client_credentials(
 }
 
 /// Replaces only the access token on an oauth account, keeping the client credentials.
+///
+/// # Errors
+///
+/// Returns the same errors as [`oauth_client_credentials`], and any error from `store` when writing
+/// the updated credentials.
 pub fn store_refreshed_token(
     store: &dyn SecretStore,
     alias: &str,
@@ -108,7 +132,7 @@ async fn finish_add(
 ) -> Result<Value, CliError> {
     // No workspace id yet — that's exactly what this call is figuring out — so the
     // validation client is built without one.
-    let client = CuClient::new(base.to_string(), auth_header, None);
+    let client = CuClient::new(base, auth_header, None);
 
     let user_response = client
         .request(reqwest::Method::GET, "/api/v2/user", &[], None)
@@ -233,6 +257,11 @@ fn prompt_for_workspace(teams: &[Value]) -> Result<&Value, CliError> {
         .ok_or_else(|| CliError::Usage("selection out of range".into()))
 }
 
+/// Lists the registered accounts and the default alias. Never includes secrets.
+///
+/// # Errors
+///
+/// Returns [`CliError::Usage`] if the config cannot be loaded.
 pub fn list(config_path: &Path) -> Result<Value, CliError> {
     let config = Config::load(config_path)?;
     let accounts: Vec<Value> = config
@@ -247,6 +276,12 @@ pub fn list(config_path: &Path) -> Result<Value, CliError> {
     }))
 }
 
+/// Makes `alias` the default account.
+///
+/// # Errors
+///
+/// Returns [`CliError::Usage`] if the config cannot be loaded or saved, or `alias` is not a
+/// registered account.
 pub fn set_default(config_path: &Path, alias: &str) -> Result<Value, CliError> {
     let mut config = Config::load(config_path)?;
     if !config.accounts.contains_key(alias) {
@@ -259,6 +294,12 @@ pub fn set_default(config_path: &Path, alias: &str) -> Result<Value, CliError> {
     Ok(json!({"defaultAccount": alias}))
 }
 
+/// Removes `alias` from the config and deletes its stored credentials.
+///
+/// # Errors
+///
+/// Returns [`CliError::Usage`] if the config cannot be loaded or saved, or `alias` is not a
+/// registered account, and any error from `store` when deleting the credentials.
 pub fn remove(config_path: &Path, store: &dyn SecretStore, alias: &str) -> Result<Value, CliError> {
     let mut config = Config::load(config_path)?;
     if config.accounts.remove(alias).is_none() {
@@ -279,13 +320,20 @@ pub fn remove(config_path: &Path, store: &dyn SecretStore, alias: &str) -> Resul
     Ok(json!({"removed": alias}))
 }
 
+/// Verifies the account's stored token by fetching the authorized user.
+///
+/// # Errors
+///
+/// Returns any error from the request (see [`CuClient::request`]).
 pub async fn test(client: &CuClient, alias: &str) -> Result<Value, CliError> {
     let response = client
         .request(reqwest::Method::GET, "/api/v2/user", &[], None)
         .await?;
     let user = response
         .body
-        .map(|body| body["user"].clone())
-        .unwrap_or(Value::Null);
+        .map_or(Value::Null, |body| body["user"].clone());
     Ok(json!({"ok": true, "alias": alias, "user": user}))
 }
+
+#[cfg(test)]
+mod command_tests;

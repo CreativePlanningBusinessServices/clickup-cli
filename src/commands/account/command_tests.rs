@@ -1,12 +1,12 @@
-mod common;
-
-use clickup_cli::commands::account;
-use clickup_cli::config::Config;
-use clickup_cli::error::CliError;
-use clickup_cli::secrets::{AccountSecrets, MemoryStore, SecretStore};
 use serde_json::json;
 use wiremock::matchers::{header, method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
+
+use crate::client::CuClient;
+use crate::commands::account;
+use crate::config::Config;
+use crate::error::CliError;
+use crate::secrets::{AccountSecrets, MemoryStore, SecretStore};
 
 /// A `SecretStore` whose `set` always fails, used to prove that `account::add` writes the
 /// config entry before it ever touches the keychain — so a keychain failure still leaves a
@@ -106,7 +106,9 @@ async fn add_validates_token_and_stores_workspace() {
 
     match store.get("work").unwrap().expect("token stored") {
         AccountSecrets::Token { token } => assert_eq!(token, "pk_test"),
-        other => panic!("expected a personal-token entry, got {other:?}"),
+        other @ AccountSecrets::OAuth { .. } => {
+            panic!("expected a personal-token entry, got {other:?}")
+        }
     }
 }
 
@@ -279,7 +281,7 @@ async fn test_command_hits_get_user() {
         .mount(&server)
         .await;
 
-    let client = common::client_for(&server);
+    let client = CuClient::new(&server.uri(), "TEST_TOKEN".into(), Some("9001".into()));
     let result = account::test(&client, "work").await.unwrap();
     assert_eq!(result["ok"], true);
     assert_eq!(result["alias"], "work");
@@ -293,7 +295,7 @@ async fn oauth_add_validates_with_bearer_and_stores_oauth_secrets() {
         .and(path("/api/v2/user"))
         .and(header("Authorization", "Bearer fresh_token"))
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({
-            "user": {"id": 75413867, "username": "Jon Lamb"}
+            "user": {"id": 75_413_867, "username": "Jon Lamb"}
         })))
         .mount(&server)
         .await;
@@ -337,7 +339,7 @@ async fn oauth_add_validates_with_bearer_and_stores_oauth_secrets() {
             assert_eq!(client_secret, "shh");
             assert_eq!(access_token, "fresh_token");
         }
-        other => panic!("expected oauth secrets, got {other:?}"),
+        other @ AccountSecrets::Token { .. } => panic!("expected oauth secrets, got {other:?}"),
     }
 }
 
@@ -367,7 +369,7 @@ fn oauth_login_replaces_only_the_access_token() {
             assert_eq!(client_secret, "shh");
             assert_eq!(access_token, "newer_token");
         }
-        other => panic!("expected oauth secrets, got {other:?}"),
+        other @ AccountSecrets::Token { .. } => panic!("expected oauth secrets, got {other:?}"),
     }
 }
 
@@ -384,7 +386,7 @@ fn oauth_login_on_a_personal_token_account_is_a_usage_error() {
         .unwrap();
 
     let error = account::oauth_client_credentials(&store, "work").unwrap_err();
-    assert!(matches!(error, clickup_cli::error::CliError::Usage(_)));
+    assert!(matches!(error, CliError::Usage(_)));
 }
 
 #[test]

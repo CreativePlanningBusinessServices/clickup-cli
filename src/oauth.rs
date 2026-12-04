@@ -18,6 +18,8 @@ use crate::error::CliError;
 
 const AUTHORIZE_BASE: &str = "https://app.clickup.com/api";
 
+/// The URL the user opens in a browser to authorize the OAuth app `client_id`.
+#[must_use]
 pub fn authorize_url(client_id: &str, redirect_uri: &str, state: &str) -> String {
     // encode_path_segment's set (everything but unreserved chars) is also valid for
     // query values, and leaves the state's hyphens readable.
@@ -37,13 +39,12 @@ pub struct LoopbackListeners {
 }
 
 impl LoopbackListeners {
+    #[must_use]
     pub fn port(&self) -> u16 {
-        self.ipv4
-            .local_addr()
-            .map(|address| address.port())
-            .unwrap_or_default()
+        self.ipv4.local_addr().map_or(0, |address| address.port())
     }
 
+    #[must_use]
     pub fn has_ipv6(&self) -> bool {
         self.ipv6.is_some()
     }
@@ -51,16 +52,18 @@ impl LoopbackListeners {
 
 /// Binds the loopback listeners up front so a busy port fails before the browser opens.
 /// Port 0 asks the OS for any free port (used by tests).
+///
+/// # Errors
+///
+/// Returns [`CliError::Usage`] if `127.0.0.1:port` cannot be bound, and [`CliError::Network`]
+/// if a bound listener cannot be switched to non-blocking mode.
 pub fn bind_loopback(port: u16) -> Result<LoopbackListeners, CliError> {
     let ipv4 = TcpListener::bind(("127.0.0.1", port)).map_err(|bind_error| {
         CliError::Usage(format!(
             "cannot listen on 127.0.0.1:{port} ({bind_error}) — pass a different --port or use --paste"
         ))
     })?;
-    let chosen_port = ipv4
-        .local_addr()
-        .map(|address| address.port())
-        .unwrap_or(port);
+    let chosen_port = ipv4.local_addr().map_or(port, |address| address.port());
     set_nonblocking(&ipv4)?;
     // Best-effort: an IPv6-less host still works over IPv4; a browser that picks ::1 on
     // a host where this bind failed will surface as the redirect timeout.
@@ -82,6 +85,13 @@ fn set_nonblocking(listener: &TcpListener) -> Result<(), CliError> {
 /// Waits for ClickUp's browser redirect and returns the authorization code. A request
 /// whose `state` doesn't match is answered 400 and treated as a possible interception —
 /// the whole login is aborted rather than kept open for a second attempt.
+///
+/// # Errors
+///
+/// Returns [`CliError::Auth`] if ClickUp redirects with an `error` parameter or the `state`
+/// does not match `expected_state`. Returns [`CliError::Network`] if the listeners cannot be
+/// registered with the async runtime, accepting a connection fails, or no redirect arrives
+/// within `deadline`.
 pub async fn catch_redirect(
     listeners: LoopbackListeners,
     expected_state: &str,
@@ -134,12 +144,11 @@ pub async fn catch_redirect(
                     "ClickUp reported '{denial}' — the authorization was not granted"
                 )));
             }
-            let code = query_param(query, "code");
-            let state = query_param(query, "state");
-            if code.is_none() {
+            let Some(code) = query_param(query, "code") else {
                 respond(&mut connection, 404, "Not the OAuth redirect.").await;
                 continue;
-            }
+            };
+            let state = query_param(query, "state");
             if state.as_deref() != Some(expected_state) {
                 respond(
                     &mut connection,
@@ -157,7 +166,7 @@ pub async fn catch_redirect(
                 "clickup-cli is authorized. You can close this tab.",
             )
             .await;
-            return Ok(code.expect("checked above"));
+            return Ok(code);
         }
     };
 
@@ -170,6 +179,13 @@ pub async fn catch_redirect(
     }
 }
 
+/// Exchanges the authorization `code` for an access token at `base`'s OAuth token endpoint.
+///
+/// # Errors
+///
+/// Returns [`CliError::Network`] if the request cannot be sent or the response body cannot be
+/// read. Returns [`CliError::Api`] if ClickUp answers with a non-success status, a body that is
+/// not JSON, or a body with no `access_token`.
 pub async fn exchange_code(
     base: &str,
     client_id: &str,

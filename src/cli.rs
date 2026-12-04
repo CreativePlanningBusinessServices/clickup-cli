@@ -255,7 +255,7 @@ Uses the stored client id/secret; only needed if ClickUp revoked the token.")]
     /// List configured account aliases (never prints secrets)
     #[command(after_help = "Example: clickup-cli account list")]
     List,
-    /// Change which alias is used when --account/$CLICKUP_ACCOUNT is not given
+    /// Change which alias is used when neither --account nor $CLICKUP_ACCOUNT is given
     #[command(after_help = "Example: clickup-cli account set-default work")]
     SetDefault { alias: String },
     /// Remove an account alias and its stored token
@@ -467,6 +467,17 @@ pub enum ListAction {
 
 #[derive(Subcommand)]
 pub enum TaskAction {
+    #[command(flatten)]
+    Crud(TaskCrudAction),
+    #[command(flatten)]
+    Query(TaskQueryAction),
+    #[command(flatten)]
+    Special(TaskSpecialAction),
+}
+
+/// Create, read, update and delete a single task.
+#[derive(Subcommand)]
+pub enum TaskCrudAction {
     /// Create a task in a list
     #[command(
         after_help = "Example: clickup-cli task create 124 --name \"Fix login\"\n\n--data supplies fields --name doesn't cover; --name always wins if both set name."
@@ -510,6 +521,11 @@ pub enum TaskAction {
         #[arg(long = "custom-id")]
         custom_id: bool,
     },
+}
+
+/// Task listings: the tasks of one list, or a filter across the whole workspace.
+#[derive(Subcommand)]
+pub enum TaskQueryAction {
     /// List tasks in a list
     #[command(
         after_help = "Example: clickup-cli task list 124 --status \"in progress\" --all\n\n--all merges every page into one {items,count,hasMore} envelope; omit it to fetch a single --page (default 0)."
@@ -588,6 +604,12 @@ pub enum TaskAction {
         #[arg(long)]
         all: bool,
     },
+}
+
+/// Task operations beyond CRUD and listing: moving, merging, templates, members, time in status,
+/// tags, dependencies, links and attachments.
+#[derive(Subcommand)]
+pub enum TaskSpecialAction {
     /// Move a task into a different list
     #[command(after_help = "Example: clickup-cli task move 868k5a5wa 125")]
     Move { task_id: String, list_id: String },
@@ -1475,7 +1497,7 @@ pub enum ChatChannelAction {
         after_help = "Example: clickup-cli chat channel create-location --location '{\"folder\":{\"id\":\"457\"}}'"
     )]
     CreateLocation {
-        /// Location object: inline JSON, @file, or - for stdin; merged under data[\"location\"]
+        /// Location object: inline JSON, @file, or - for stdin; merged into --data under the location key
         #[arg(long)]
         location: String,
         /// Request body: inline JSON, @file, or - for stdin; merged under --location
@@ -1661,10 +1683,13 @@ pub enum TemplateAction {
     },
 }
 
-pub async fn cli_main() -> i32 {
+/// Parses the command line, runs the command, and prints its JSON result to stdout or its JSON
+/// error to stderr. Returns the process exit code: 0 on success, otherwise
+/// [`CliError::exit_code`].
+pub async fn cli_main() -> u8 {
     let cli = match Cli::try_parse() {
         Ok(cli) => cli,
-        Err(clap_error) => return handle_clap_error(clap_error),
+        Err(clap_error) => return handle_clap_error(&clap_error),
     };
     match dispatch(&cli).await {
         Ok(value) => {
@@ -1673,7 +1698,7 @@ pub async fn cli_main() -> i32 {
         }
         Err(error) => {
             output::print_error(&error);
-            error.exit_code() as i32
+            error.exit_code()
         }
     }
 }
@@ -1684,7 +1709,7 @@ pub async fn cli_main() -> i32 {
 /// flag, missing required arg, invalid enum value, etc.) is folded into the same
 /// `CliError::Usage` envelope every other invocation error goes through, so an agent
 /// never has to special-case clap's output.
-fn handle_clap_error(error: clap::Error) -> i32 {
+fn handle_clap_error(error: &clap::Error) -> u8 {
     use clap::error::ErrorKind;
     match error.kind() {
         ErrorKind::DisplayHelp | ErrorKind::DisplayVersion => {
@@ -1694,7 +1719,7 @@ fn handle_clap_error(error: clap::Error) -> i32 {
         _ => {
             let usage_error = CliError::Usage(error.render().to_string().trim().to_string());
             output::print_error(&usage_error);
-            usage_error.exit_code() as i32
+            usage_error.exit_code()
         }
     }
 }
@@ -1885,33 +1910,51 @@ async fn dispatch_list(cli: &Cli, action: &ListAction) -> Result<Value, CliError
 async fn dispatch_task(cli: &Cli, action: &TaskAction) -> Result<Value, CliError> {
     let context = context_for(cli.account.as_deref(), cli.workspace.as_deref())?;
     match action {
-        TaskAction::Create {
+        TaskAction::Crud(crud_action) => dispatch_task_crud(&context.client, crud_action).await,
+        TaskAction::Query(query_action) => dispatch_task_query(&context.client, query_action).await,
+        TaskAction::Special(special_action) => {
+            dispatch_task_special(&context.client, special_action).await
+        }
+    }
+}
+
+async fn dispatch_task_crud(client: &CuClient, action: &TaskCrudAction) -> Result<Value, CliError> {
+    match action {
+        TaskCrudAction::Create {
             list_id,
             name,
             data,
         } => {
             let mut body = commands::parse_data_flag(data.as_deref())?;
             commands::merge_flag(&mut body, "name", Some(name.clone()));
-            task::create(&context.client, list_id, body).await
+            task::create(client, list_id, body).await
         }
-        TaskAction::Get {
+        TaskCrudAction::Get {
             task_id,
             custom_id,
             subtasks,
             markdown,
-        } => task::get(&context.client, task_id, *custom_id, *subtasks, *markdown).await,
-        TaskAction::Update {
+        } => task::get(client, task_id, *custom_id, *subtasks, *markdown).await,
+        TaskCrudAction::Update {
             task_id,
             custom_id,
             data,
         } => {
             let body = commands::parse_data_flag(data.as_deref())?;
-            task::update(&context.client, task_id, *custom_id, body).await
+            task::update(client, task_id, *custom_id, body).await
         }
-        TaskAction::Delete { task_id, custom_id } => {
-            task::delete(&context.client, task_id, *custom_id).await
+        TaskCrudAction::Delete { task_id, custom_id } => {
+            task::delete(client, task_id, *custom_id).await
         }
-        TaskAction::List {
+    }
+}
+
+async fn dispatch_task_query(
+    client: &CuClient,
+    action: &TaskQueryAction,
+) -> Result<Value, CliError> {
+    match action {
+        TaskQueryAction::List {
             list_id,
             archived,
             include_closed,
@@ -1936,9 +1979,9 @@ async fn dispatch_task(cli: &Cli, action: &TaskAction) -> Result<Value, CliError
                 reverse: *reverse,
                 extra_query: query.clone(),
             };
-            task::list(&context.client, list_id, &args, *page, *all).await
+            task::list(client, list_id, &args, *page, *all).await
         }
-        TaskAction::Filter {
+        TaskQueryAction::Filter {
             archived,
             include_closed,
             subtasks,
@@ -1979,50 +2022,47 @@ async fn dispatch_task(cli: &Cli, action: &TaskAction) -> Result<Value, CliError
                 reverse: *reverse,
                 extra_query,
             };
-            task::filter(&context.client, &args, *page, *all).await
+            task::filter(client, &args, *page, *all).await
         }
-        TaskAction::Move { task_id, list_id } => {
-            task::move_task(&context.client, task_id, list_id).await
+    }
+}
+
+async fn dispatch_task_special(
+    client: &CuClient,
+    action: &TaskSpecialAction,
+) -> Result<Value, CliError> {
+    match action {
+        TaskSpecialAction::Move { task_id, list_id } => {
+            task::move_task(client, task_id, list_id).await
         }
-        TaskAction::Merge {
+        TaskSpecialAction::Merge {
             target_task_id,
             source,
-        } => task::merge(&context.client, target_task_id, source).await,
-        TaskAction::FromTemplate {
+        } => task::merge(client, target_task_id, source).await,
+        TaskSpecialAction::FromTemplate {
             list_id,
             template_id,
             name,
-        } => task::from_template(&context.client, list_id, template_id, name).await,
-        TaskAction::Members { task_id } => task::members(&context.client, task_id).await,
-        TaskAction::TimeInStatus {
+        } => task::from_template(client, list_id, template_id, name).await,
+        TaskSpecialAction::Members { task_id } => task::members(client, task_id).await,
+        TaskSpecialAction::TimeInStatus {
             task_ids,
             custom_id,
-        } => task::time_in_status(&context.client, task_ids, *custom_id).await,
-        TaskAction::Tag { action } => dispatch_task_tag(&context.client, action).await,
-        TaskAction::Dependency { action } => {
-            dispatch_task_dependency(&context.client, action).await
-        }
-        TaskAction::Link { action } => dispatch_task_link(&context.client, action).await,
-        TaskAction::Attach {
+        } => task::time_in_status(client, task_ids, *custom_id).await,
+        TaskSpecialAction::Tag { action } => dispatch_task_tag(client, action).await,
+        TaskSpecialAction::Dependency { action } => dispatch_task_dependency(client, action).await,
+        TaskSpecialAction::Link { action } => dispatch_task_link(client, action).await,
+        TaskSpecialAction::Attach {
             task_id,
             file_path,
             filename,
             custom_id,
-        } => {
-            task::attach(
-                &context.client,
-                task_id,
-                file_path,
-                filename.clone(),
-                *custom_id,
-            )
-            .await
-        }
-        TaskAction::Attachments {
+        } => task::attach(client, task_id, file_path, filename.clone(), *custom_id).await,
+        TaskSpecialAction::Attachments {
             task_id,
             cursor,
             all,
-        } => task::attachments(&context.client, task_id, cursor.clone(), *all).await,
+        } => task::attachments(client, task_id, cursor.clone(), *all).await,
     }
 }
 
@@ -2564,8 +2604,8 @@ async fn dispatch_chat(cli: &Cli, action: &ChatAction) -> Result<Value, CliError
             data,
         } => {
             let data = commands::parse_data_flag(data.as_deref())?;
-            let content = commands::read_text_arg(content)?;
-            let body = chat::build_send_body(data, &content, message_type.as_deref());
+            let message_text = commands::read_text_arg(content)?;
+            let body = chat::build_send_body(data, &message_text, message_type.as_deref());
             chat::send(&context.client, channel_id, body).await
         }
         ChatAction::Message { action } => dispatch_chat_message(&context.client, action).await,
@@ -2580,8 +2620,8 @@ async fn dispatch_chat(cli: &Cli, action: &ChatAction) -> Result<Value, CliError
             data,
         } => {
             let data = commands::parse_data_flag(data.as_deref())?;
-            let content = commands::read_text_arg(content)?;
-            let body = chat::build_reply_body(data, &content);
+            let reply_text = commands::read_text_arg(content)?;
+            let body = chat::build_reply_body(data, &reply_text);
             chat::reply(&context.client, message_id, body).await
         }
         ChatAction::Reactions {
@@ -2844,7 +2884,7 @@ fn resolve_client_secret() -> Result<String, CliError> {
 }
 
 /// Browser half of the OAuth flow: untestable glue over the tested pieces in
-/// crate::oauth. With --paste the listener is skipped and the code is read from stdin.
+/// `crate::oauth`. With `--paste` the listener is skipped and the code is read from stdin.
 async fn run_oauth_browser_flow(
     base: &str,
     client_id: &str,
@@ -2883,7 +2923,7 @@ async fn run_oauth_browser_flow(
         eprintln!("Opening your browser to authorize clickup-cli…");
         eprintln!("(if nothing opens, visit: {authorize})");
         let _ = webbrowser::open(&authorize);
-        crate::oauth::catch_redirect(listener, &state, std::time::Duration::from_secs(300)).await?
+        crate::oauth::catch_redirect(listener, &state, std::time::Duration::from_mins(5)).await?
     };
 
     crate::oauth::exchange_code(base, client_id, client_secret, &code).await
@@ -2908,21 +2948,21 @@ mod tests {
         let clap_error = expect_parse_error(&["clickup-cli", "--bogus-flag"]);
         assert_ne!(clap_error.kind(), ErrorKind::DisplayHelp);
         assert_ne!(clap_error.kind(), ErrorKind::DisplayVersion);
-        assert_eq!(handle_clap_error(clap_error), 2);
+        assert_eq!(handle_clap_error(&clap_error), 2);
     }
 
     #[test]
     fn help_flag_yields_display_help_kind_and_exit_code_zero() {
         let clap_error = expect_parse_error(&["clickup-cli", "--help"]);
         assert_eq!(clap_error.kind(), ErrorKind::DisplayHelp);
-        assert_eq!(handle_clap_error(clap_error), 0);
+        assert_eq!(handle_clap_error(&clap_error), 0);
     }
 
     #[test]
     fn version_flag_yields_display_version_kind_and_exit_code_zero() {
         let clap_error = expect_parse_error(&["clickup-cli", "--version"]);
         assert_eq!(clap_error.kind(), ErrorKind::DisplayVersion);
-        assert_eq!(handle_clap_error(clap_error), 0);
+        assert_eq!(handle_clap_error(&clap_error), 0);
     }
 
     #[test]

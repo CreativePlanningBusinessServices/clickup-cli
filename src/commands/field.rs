@@ -19,6 +19,7 @@ pub enum FieldLocation<'a> {
 
 /// Builds a `FieldLocation` from the CLI's `--list`/`--folder`/`--space` options. Anything
 /// other than exactly one of the three set (including all unset) resolves to `Workspace`.
+#[must_use]
 pub fn location_from<'a>(
     list_id: Option<&'a str>,
     folder_id: Option<&'a str>,
@@ -32,6 +33,12 @@ pub fn location_from<'a>(
     }
 }
 
+/// Lists the custom fields available at `location`.
+///
+/// # Errors
+///
+/// Returns [`CliError::Usage`] if `location` is the workspace and the client has no workspace id,
+/// and any error from the request (see [`CuClient::request`]).
 pub async fn list(client: &CuClient, location: &FieldLocation<'_>) -> Result<Value, CliError> {
     let path = match location {
         FieldLocation::List(list_id) => format!("/api/v2/list/{list_id}/field"),
@@ -50,16 +57,23 @@ pub async fn list(client: &CuClient, location: &FieldLocation<'_>) -> Result<Val
 
 /// Builds the body `field set` sends: `{"value": value}` plus `"value_options"` only when
 /// `--options` was given.
+#[must_use]
 pub fn build_set_body(value: Value, options: Option<Value>) -> Value {
-    let mut body = json!({"value": value});
+    let mut body = serde_json::Map::new();
+    body.insert("value".to_string(), value);
     if let Some(options) = options {
-        body["value_options"] = options;
+        body.insert("value_options".to_string(), options);
     }
-    body
+    Value::Object(body)
 }
 
 /// ClickUp answers with a bare `{}` on success, indistinguishable from a no-op; synthesize an
 /// acknowledgement the way `remove` does.
+///
+/// # Errors
+///
+/// Returns [`CliError::Usage`] if `custom_id` is set and the client has no workspace id, and any
+/// error from the request (see [`CuClient::request`]).
 pub async fn set(
     client: &CuClient,
     task_id: &str,
@@ -79,6 +93,11 @@ pub async fn set(
 
 /// ClickUp's remove returns 204 with no body; synthesize an acknowledgement instead of
 /// surfacing the bare status code.
+///
+/// # Errors
+///
+/// Returns [`CliError::Usage`] if `custom_id` is set and the client has no workspace id, and any
+/// error from the request (see [`CuClient::request`]).
 pub async fn remove(
     client: &CuClient,
     task_id: &str,

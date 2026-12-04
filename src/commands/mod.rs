@@ -48,6 +48,7 @@ const PATH_SEGMENT: &AsciiSet = &NON_ALPHANUMERIC
 /// this is `%20` (path-segment percent-encoding, RFC 3986), not `+`
 /// (`application/x-www-form-urlencoded` query-string encoding, which servers only decode as a
 /// space inside a query string, not a path segment).
+#[must_use]
 pub fn encode_path_segment(raw: &str) -> String {
     utf8_percent_encode(raw, PATH_SEGMENT).to_string()
 }
@@ -65,6 +66,11 @@ pub const MAX_PAGES: u32 = 1000;
 /// task endpoints) instead stop once a page comes back with fewer than 100 items — ClickUp's
 /// fixed page size. Hitting `MAX_PAGES` without a natural stop truncates the loop and reports
 /// `hasMore: true` rather than fetching forever.
+///
+/// # Errors
+///
+/// Returns any error from a page request (see [`CuClient::request`]). With `fetch_all`, an error on
+/// any page fails the whole call.
 pub async fn merge_task_pages(
     client: &CuClient,
     path: &str,
@@ -121,6 +127,11 @@ pub async fn merge_task_pages(
 /// `next_cursor` comes back null, absent, or an empty string; the next page's request
 /// carries that cursor as a `?cursor=` query pair. Hitting `MAX_PAGES` without a natural
 /// stop truncates the loop and reports `hasMore: true` rather than fetching forever.
+///
+/// # Errors
+///
+/// Returns any error from a page request (see [`CuClient::request`]). With `fetch_all`, an error on
+/// any page fails the whole call.
 pub async fn merge_cursor_pages(
     client: &CuClient,
     path: &str,
@@ -180,6 +191,10 @@ pub async fn merge_cursor_pages(
 /// Query pairs for `--custom-id`: ClickUp requires `custom_task_ids=true` and `team_id`
 /// together to resolve a task by its custom id (e.g. `DEV-123`) instead of its ClickUp id.
 /// Returns an empty query when `custom_id` is false.
+///
+/// # Errors
+///
+/// Returns [`CliError::Usage`] if `custom_id` is set and the client has no workspace id.
 pub fn custom_id_query(
     client: &CuClient,
     custom_id: bool,
@@ -213,6 +228,10 @@ fn resolve_data_text(data: &str) -> Result<String, CliError> {
 }
 
 /// Reads a `--data`-style argument: inline JSON, `@file` to read a file, or `-` for stdin.
+///
+/// # Errors
+///
+/// Returns [`CliError::Usage`] if stdin or the file cannot be read, or the text is not valid JSON.
 pub fn read_data_arg(data: &str) -> Result<Value, CliError> {
     let text = resolve_data_text(data)?;
     serde_json::from_str(&text)
@@ -223,6 +242,10 @@ pub fn read_data_arg(data: &str) -> Result<Value, CliError> {
 /// `-` for stdin), but text that fails to parse as JSON is treated as a plain string instead of
 /// erroring — so agents can pass a bare word like `urgent` without needing to double-quote it
 /// as `'"urgent"'`. Used by `field set`'s `--value`.
+///
+/// # Errors
+///
+/// Returns [`CliError::Usage`] if stdin or the file cannot be read.
 pub fn read_value_arg(value: &str) -> Result<Value, CliError> {
     let text = resolve_data_text(value)?;
     Ok(serde_json::from_str(&text).unwrap_or(Value::String(text)))
@@ -231,6 +254,10 @@ pub fn read_value_arg(value: &str) -> Result<Value, CliError> {
 /// Reads a `--content`-style argument the same way `--data` is read (inline text, `@file`, or
 /// `-` for stdin), but the result always stays a raw string — never parsed as JSON. Used by
 /// `doc page create`/`doc page update`'s `--content`, which is markdown/plain text, not JSON.
+///
+/// # Errors
+///
+/// Returns [`CliError::Usage`] if stdin or the file cannot be read.
 pub fn read_text_arg(data: &str) -> Result<String, CliError> {
     resolve_data_text(data)
 }
@@ -238,6 +265,10 @@ pub fn read_text_arg(data: &str) -> Result<String, CliError> {
 /// Parses an optional `--data` flag into a JSON body, defaulting to an empty object when the
 /// flag is absent — the base every create/update dispatch arm layers scalar convenience flags
 /// (via `merge_flag`) on top of.
+///
+/// # Errors
+///
+/// Returns the same errors as [`read_data_arg`] when `data` is given.
 pub fn parse_data_flag(data: Option<&str>) -> Result<Value, CliError> {
     data.map(read_data_arg)
         .transpose()
@@ -255,12 +286,17 @@ pub fn merge_flag<T: Into<Value>>(body: &mut Value, key: &str, value: Option<T>)
 
 /// A successful JSON body passes through unchanged; a body-less success (some DELETEs return
 /// 204 with no body) falls back to `{"status": <code>}` so the caller still gets JSON back.
+#[must_use]
 pub fn pass_through(response: CuResponse) -> Value {
     let status = response.status;
     response.body.unwrap_or_else(|| json!({"status": status}))
 }
 
 /// Parses repeated `key=value` flags.
+///
+/// # Errors
+///
+/// Returns [`CliError::Usage`] if any pair has no `=`.
 pub fn parse_key_value_pairs(pairs: &[String]) -> Result<Vec<(String, String)>, CliError> {
     pairs
         .iter()
@@ -274,6 +310,10 @@ pub fn parse_key_value_pairs(pairs: &[String]) -> Result<Vec<(String, String)>, 
 }
 
 /// Parses repeated `--header 'Name: value'` flags for the raw command.
+///
+/// # Errors
+///
+/// Returns [`CliError::Usage`] if any pair has no `:`.
 pub fn parse_header_pairs(pairs: &[String]) -> Result<Vec<(String, String)>, CliError> {
     pairs
         .iter()

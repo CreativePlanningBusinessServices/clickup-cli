@@ -26,6 +26,10 @@ impl CommentLocation<'_> {
 /// Builds a `CommentLocation` from the CLI's `--task`/`--list`/`--view` options. The clap
 /// `ArgGroup` on every verb that calls this already guarantees exactly one is `Some`, so the
 /// fallback error only guards a caller that skips the CLI layer entirely.
+///
+/// # Errors
+///
+/// Returns [`CliError::Usage`] unless exactly one of the three ids is given.
 pub fn location_from<'a>(
     task_id: Option<&'a str>,
     list_id: Option<&'a str>,
@@ -49,6 +53,12 @@ pub fn location_from<'a>(
 /// `start_id` (that comment's `id`) as query params. A page stops the loop when it's empty or
 /// has fewer than 25 items — ClickUp's fixed page size — since there's no `hasMore`/`last_page`
 /// flag in the response to key off of.
+///
+/// # Errors
+///
+/// Returns [`CliError::Usage`] if `custom_id` is set and the client has no workspace id, and any
+/// error from a page request (see [`CuClient::request`]). With `fetch_all`, an error on any page
+/// fails the whole call.
 pub async fn list(
     client: &CuClient,
     location: &CommentLocation<'_>,
@@ -108,6 +118,7 @@ pub async fn list(
 /// Builds the body `comment create` sends: `--text` always merges into `data["comment_text"]`;
 /// `--notify-all` merges `data["notify_all"] = true` only when the flag is actually passed, so
 /// a bare (unset) `--notify-all` can't clobber a `notify_all` value supplied via `--data`.
+#[must_use]
 pub fn build_create_body(mut data: Value, text: &str, notify_all: bool) -> Value {
     merge_flag(&mut data, "comment_text", Some(text.to_string()));
     if notify_all {
@@ -125,11 +136,18 @@ pub fn build_update_body(mut data: Value, text: Option<&str>, resolved: Option<b
 }
 
 /// Builds the body `comment reply` sends: `--text` merges into `data["comment_text"]`.
+#[must_use]
 pub fn build_reply_body(mut data: Value, text: &str) -> Value {
     merge_flag(&mut data, "comment_text", Some(text.to_string()));
     data
 }
 
+/// Posts the comment in `data` to the thread at `location`.
+///
+/// # Errors
+///
+/// Returns [`CliError::Usage`] if `custom_id` is set and the client has no workspace id, and any
+/// error from the request (see [`CuClient::request`]).
 pub async fn create(
     client: &CuClient,
     location: &CommentLocation<'_>,
@@ -144,6 +162,11 @@ pub async fn create(
     Ok(pass_through(response))
 }
 
+/// Updates a comment with the fields in `data`.
+///
+/// # Errors
+///
+/// Returns any error from the request (see [`CuClient::request`]).
 pub async fn update(client: &CuClient, comment_id: &str, data: Value) -> Result<Value, CliError> {
     let path = format!("/api/v2/comment/{comment_id}");
     let response = client
@@ -154,6 +177,10 @@ pub async fn update(client: &CuClient, comment_id: &str, data: Value) -> Result<
 
 /// ClickUp's delete returns 204 with no body; synthesize an acknowledgement instead of
 /// surfacing the bare status code.
+///
+/// # Errors
+///
+/// Returns any error from the request (see [`CuClient::request`]).
 pub async fn delete(client: &CuClient, comment_id: &str) -> Result<Value, CliError> {
     let path = format!("/api/v2/comment/{comment_id}");
     client
@@ -162,6 +189,11 @@ pub async fn delete(client: &CuClient, comment_id: &str) -> Result<Value, CliErr
     Ok(json!({"deleted": true, "id": comment_id}))
 }
 
+/// Lists a comment's threaded replies.
+///
+/// # Errors
+///
+/// Returns any error from the request (see [`CuClient::request`]).
 pub async fn replies(client: &CuClient, comment_id: &str) -> Result<Value, CliError> {
     let path = format!("/api/v2/comment/{comment_id}/reply");
     let response = client
@@ -170,6 +202,11 @@ pub async fn replies(client: &CuClient, comment_id: &str) -> Result<Value, CliEr
     Ok(pass_through(response))
 }
 
+/// Posts the reply in `data` to a comment's thread.
+///
+/// # Errors
+///
+/// Returns any error from the request (see [`CuClient::request`]).
 pub async fn reply(client: &CuClient, comment_id: &str, data: Value) -> Result<Value, CliError> {
     let path = format!("/api/v2/comment/{comment_id}/reply");
     let response = client

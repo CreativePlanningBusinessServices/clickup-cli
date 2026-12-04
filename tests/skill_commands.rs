@@ -1,3 +1,4 @@
+use std::ffi::{OsStr, OsString};
 use std::sync::Mutex;
 
 use clickup_cli::commands::skill::{self, EMBEDDED_SKILL};
@@ -9,6 +10,47 @@ use clickup_cli::commands::skill::{self, EMBEDDED_SKILL};
 /// just those two against each other; every other test here always passes an explicit `--dir`,
 /// so `resolve_target` never consults the env/home it might transiently see mid-mutation.
 static ENV_LOCK: Mutex<()> = Mutex::new(());
+
+/// Overrides one process env var for as long as the guard lives, then puts back whatever was
+/// there before. Callers must hold `ENV_LOCK`.
+struct EnvVarGuard {
+    name: &'static str,
+    previous: Option<OsString>,
+}
+
+impl EnvVarGuard {
+    fn set(name: &'static str, value: impl AsRef<OsStr>) -> Self {
+        let previous = std::env::var_os(name);
+        write_env_var(name, Some(value.as_ref()));
+        EnvVarGuard { name, previous }
+    }
+
+    #[cfg(not(windows))]
+    fn unset(name: &'static str) -> Self {
+        let previous = std::env::var_os(name);
+        write_env_var(name, None);
+        EnvVarGuard { name, previous }
+    }
+}
+
+impl Drop for EnvVarGuard {
+    fn drop(&mut self) {
+        write_env_var(self.name, self.previous.as_deref());
+    }
+}
+
+#[allow(unsafe_code)]
+fn write_env_var(name: &str, value: Option<&OsStr>) {
+    // SAFETY: the only writers are the two tests that hold `ENV_LOCK`, Rust's own environment
+    // reads are synchronized with these writes by std, and nothing in this test binary reads the
+    // environment from foreign code on another thread while they run.
+    unsafe {
+        match value {
+            Some(value) => std::env::set_var(name, value),
+            None => std::env::remove_var(name),
+        }
+    }
+}
 
 #[test]
 fn install_writes_skill_into_dir_override() {
@@ -65,25 +107,11 @@ fn install_skips_home_fallback_when_claude_config_dir_missing() {
     let _guard = ENV_LOCK.lock().unwrap();
     let home = tempfile::tempdir().unwrap();
     // Deliberately do NOT create home/.claude.
-    let previous_home = std::env::var("HOME").ok();
-    let previous_config_dir_env = std::env::var("CLAUDE_CONFIG_DIR").ok();
-    unsafe {
-        std::env::set_var("HOME", home.path());
-        std::env::remove_var("CLAUDE_CONFIG_DIR");
-    }
-
-    let result = skill::install(None);
-
-    unsafe {
-        match previous_home {
-            Some(value) => std::env::set_var("HOME", value),
-            None => std::env::remove_var("HOME"),
-        }
-        match previous_config_dir_env {
-            Some(value) => std::env::set_var("CLAUDE_CONFIG_DIR", value),
-            None => std::env::remove_var("CLAUDE_CONFIG_DIR"),
-        }
-    }
+    let result = {
+        let _home_override = EnvVarGuard::set("HOME", home.path());
+        let _config_dir_override = EnvVarGuard::unset("CLAUDE_CONFIG_DIR");
+        skill::install(None)
+    };
 
     let result = result.unwrap();
     assert_eq!(result["installed"], false);
@@ -109,19 +137,10 @@ fn install_creates_a_nonexistent_claude_config_dir_env_target() {
     let _guard = ENV_LOCK.lock().unwrap();
     let base = tempfile::tempdir().unwrap();
     let config_dir = base.path().join("does-not-exist-yet");
-    let previous_config_dir_env = std::env::var("CLAUDE_CONFIG_DIR").ok();
-    unsafe {
-        std::env::set_var("CLAUDE_CONFIG_DIR", &config_dir);
-    }
-
-    let result = skill::install(None);
-
-    unsafe {
-        match previous_config_dir_env {
-            Some(value) => std::env::set_var("CLAUDE_CONFIG_DIR", value),
-            None => std::env::remove_var("CLAUDE_CONFIG_DIR"),
-        }
-    }
+    let result = {
+        let _config_dir_override = EnvVarGuard::set("CLAUDE_CONFIG_DIR", &config_dir);
+        skill::install(None)
+    };
 
     let result = result.unwrap();
     assert_eq!(result["installed"], true);

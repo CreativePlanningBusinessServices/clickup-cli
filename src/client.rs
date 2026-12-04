@@ -25,7 +25,8 @@ pub struct CuResponse {
 }
 
 impl CuClient {
-    pub fn new(base: String, token: String, workspace_id: Option<String>) -> CuClient {
+    #[must_use]
+    pub fn new(base: &str, token: String, workspace_id: Option<String>) -> CuClient {
         CuClient {
             http: reqwest::Client::new(),
             base: base.trim_end_matches('/').to_string(),
@@ -34,7 +35,12 @@ impl CuClient {
         }
     }
 
-    /// The configured workspace id, or a Usage error telling the caller how to set one.
+    /// The configured workspace id.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`CliError::Usage`], telling the caller how to set one, if the client was built
+    /// without a workspace id.
     pub fn workspace_id(&self) -> Result<&str, CliError> {
         self.workspace_id.as_deref().ok_or_else(|| {
             CliError::Usage(
@@ -43,6 +49,12 @@ impl CuClient {
         })
     }
 
+    /// Sends an authenticated JSON request with no extra headers. See
+    /// [`CuClient::request_with_headers`].
+    ///
+    /// # Errors
+    ///
+    /// Returns the same errors as [`CuClient::request_with_headers`].
     pub async fn request(
         &self,
         method: reqwest::Method,
@@ -54,6 +66,18 @@ impl CuClient {
             .await
     }
 
+    /// Sends an authenticated JSON request and returns the parsed response.
+    ///
+    /// `path` is joined to the client's base URL unless it is already an absolute `http(s)` URL.
+    /// A transport failure, a 429 or a 5xx response is retried with backoff, honoring a capped
+    /// `Retry-After`, up to a fixed number of attempts. A 401 is never retried.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`CliError::Auth`] if ClickUp answers 401. Returns [`CliError::Network`] if the
+    /// request still cannot be sent after the retries or the response body cannot be read.
+    /// Returns [`CliError::Api`] for any other non-success status that remains after the retries,
+    /// and for a success response whose non-empty body is not JSON.
     pub async fn request_with_headers(
         &self,
         method: reqwest::Method,
@@ -79,6 +103,14 @@ impl CuClient {
         parse_json_response(&url, response).await
     }
 
+    /// Posts a multipart form with the same auth header as [`CuClient::request`]. The form is
+    /// sent once, with no retry.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`CliError::Auth`] if ClickUp answers 401. Returns [`CliError::Network`] if the
+    /// request cannot be sent or the response body cannot be read. Returns [`CliError::Api`] for
+    /// any other non-success status, and for a success response whose non-empty body is not JSON.
     pub async fn request_multipart(
         &self,
         path: &str,
@@ -148,9 +180,10 @@ impl CuClient {
             if (status.as_u16() == 429 || status.is_server_error()) && attempt < MAX_ATTEMPTS {
                 // A hostile or buggy Retry-After header (e.g. an hours-long value) must not be
                 // allowed to hang the CLI — cap the honored delay at MAX_RETRY_AFTER_SECS.
-                let delay = retry_after_seconds(&response)
-                    .map(|seconds| Duration::from_secs(seconds.min(MAX_RETRY_AFTER_SECS)))
-                    .unwrap_or_else(|| backoff_delay(attempt));
+                let delay = retry_after_seconds(&response).map_or_else(
+                    || backoff_delay(attempt),
+                    |seconds| Duration::from_secs(seconds.min(MAX_RETRY_AFTER_SECS)),
+                );
                 tokio::time::sleep(delay).await;
                 continue;
             }
@@ -253,8 +286,7 @@ fn describe_error(status: reqwest::StatusCode, raw: &str) -> (String, Option<Str
     let message = body["err"]
         .as_str()
         .or_else(|| body["error"].as_str())
-        .map(str::to_string)
-        .unwrap_or_else(|| fallback_message(status, raw));
+        .map_or_else(|| fallback_message(status, raw), str::to_string);
     let ecode = body["ECODE"].as_str().map(str::to_string);
     (message, ecode)
 }

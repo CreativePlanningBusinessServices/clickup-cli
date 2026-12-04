@@ -18,6 +18,7 @@ pub enum ViewLocation<'a> {
 
 /// Builds a `ViewLocation` from the CLI's `--space`/`--folder`/`--list` options. Anything other
 /// than exactly one of the three set (including all unset) resolves to `Workspace`.
+#[must_use]
 pub fn location_from<'a>(
     space_id: Option<&'a str>,
     folder_id: Option<&'a str>,
@@ -45,6 +46,12 @@ impl ViewLocation<'_> {
     }
 }
 
+/// Lists the views at `location`.
+///
+/// # Errors
+///
+/// Returns [`CliError::Usage`] if `location` is the workspace and the client has no workspace id,
+/// and any error from the request (see [`CuClient::request`]).
 pub async fn list(client: &CuClient, location: &ViewLocation<'_>) -> Result<Value, CliError> {
     let path = location.path(client)?;
     let response = client
@@ -53,6 +60,12 @@ pub async fn list(client: &CuClient, location: &ViewLocation<'_>) -> Result<Valu
     Ok(pass_through(response))
 }
 
+/// Creates a view at `location` from `data`.
+///
+/// # Errors
+///
+/// Returns [`CliError::Usage`] if `location` is the workspace and the client has no workspace id,
+/// and any error from the request (see [`CuClient::request`]).
 pub async fn create(
     client: &CuClient,
     location: &ViewLocation<'_>,
@@ -65,6 +78,11 @@ pub async fn create(
     Ok(pass_through(response))
 }
 
+/// Fetches one view.
+///
+/// # Errors
+///
+/// Returns any error from the request (see [`CuClient::request`]).
 pub async fn get(client: &CuClient, view_id: &str) -> Result<Value, CliError> {
     let path = format!("/api/v2/view/{view_id}");
     let response = client
@@ -73,6 +91,11 @@ pub async fn get(client: &CuClient, view_id: &str) -> Result<Value, CliError> {
     Ok(pass_through(response))
 }
 
+/// Updates a view with the fields in `data`.
+///
+/// # Errors
+///
+/// Returns any error from the request (see [`CuClient::request`]).
 pub async fn update(client: &CuClient, view_id: &str, data: Value) -> Result<Value, CliError> {
     let path = format!("/api/v2/view/{view_id}");
     let response = client
@@ -83,6 +106,10 @@ pub async fn update(client: &CuClient, view_id: &str, data: Value) -> Result<Val
 
 /// ClickUp's delete returns 204 with no body; synthesize an acknowledgement instead of
 /// surfacing the bare status code.
+///
+/// # Errors
+///
+/// Returns any error from the request (see [`CuClient::request`]).
 pub async fn delete(client: &CuClient, view_id: &str) -> Result<Value, CliError> {
     let path = format!("/api/v2/view/{view_id}");
     client
@@ -95,6 +122,10 @@ pub async fn delete(client: &CuClient, view_id: &str) -> Result<Value, CliError>
 /// themselves via `merge_task_pages`) — but that default already lives in `merge_task_pages`,
 /// so this just forwards `page`/`fetch_all` straight through, reusing the same last_page-driven
 /// merge loop task pagination uses (Task 10).
+///
+/// # Errors
+///
+/// Returns any error from a page request (see [`merge_task_pages`]).
 pub async fn tasks(
     client: &CuClient,
     view_id: &str,

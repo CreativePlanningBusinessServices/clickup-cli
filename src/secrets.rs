@@ -1,6 +1,3 @@
-use std::collections::HashMap;
-use std::sync::Mutex;
-
 use serde::{Deserialize, Serialize};
 
 use crate::error::CliError;
@@ -27,9 +24,33 @@ pub enum AccountSecrets {
     },
 }
 
+/// Storage for per-alias account credentials.
+///
+/// Implementations should report failures as [`CliError::Auth`], which callers surface with the
+/// auth exit code. A missing entry is never an error: `get` returns `Ok(None)` and `delete`
+/// returns `Ok(())`, so callers can treat "nothing stored" as an ordinary state.
 pub trait SecretStore: Send + Sync {
+    /// Returns the stored credentials for `alias`, if any.
+    ///
+    /// # Errors
+    ///
+    /// Implementations should return an error if the store cannot be reached or read, or if an
+    /// entry exists for `alias` but cannot be parsed. They should return `Ok(None)` when no entry
+    /// exists.
     fn get(&self, alias: &str) -> Result<Option<AccountSecrets>, CliError>;
+    /// Stores the credentials for `alias`, replacing any existing ones.
+    ///
+    /// # Errors
+    ///
+    /// Implementations should return an error if the credentials cannot be persisted, and must not
+    /// report success unless a later `get` would return them.
     fn set(&self, alias: &str, secrets: &AccountSecrets) -> Result<(), CliError>;
+    /// Deletes the credentials stored for `alias`.
+    ///
+    /// # Errors
+    ///
+    /// Implementations should return an error if the store cannot be reached or an existing entry
+    /// cannot be removed. They should return `Ok(())` when there is nothing to delete.
     fn delete(&self, alias: &str) -> Result<(), CliError>;
 }
 
@@ -57,8 +78,13 @@ impl SecretStore for KeyringStore {
     }
 
     fn set(&self, alias: &str, secrets: &AccountSecrets) -> Result<(), CliError> {
+        let payload = serde_json::to_string(secrets).map_err(|serialize_error| {
+            CliError::Auth(format!(
+                "cannot serialize keychain entry: {serialize_error}"
+            ))
+        })?;
         Self::entry(alias)?
-            .set_password(&serde_json::to_string(secrets).expect("serializable"))
+            .set_password(&payload)
             .map_err(|keyring_error| {
                 CliError::Auth(format!("keychain write failed: {keyring_error}"))
             })
@@ -74,29 +100,50 @@ impl SecretStore for KeyringStore {
     }
 }
 
-#[derive(Default)]
-pub struct MemoryStore {
-    entries: Mutex<HashMap<String, AccountSecrets>>,
+/// Test-only [`SecretStore`] implementation, shared by the unit tests across modules through the
+/// `pub(crate)` re-export below.
+#[cfg(test)]
+mod memory {
+    use std::collections::HashMap;
+    use std::sync::{Mutex, MutexGuard};
+
+    use super::{AccountSecrets, CliError, SecretStore};
+
+    /// In-memory [`SecretStore`] for tests. Nothing is persisted and no operation fails.
+    #[derive(Default)]
+    pub struct MemoryStore {
+        entries: Mutex<HashMap<String, AccountSecrets>>,
+    }
+
+    impl MemoryStore {
+        // A poisoned lock means another thread panicked mid-operation, so panicking here too is
+        // deliberate: it surfaces that failure instead of running on possibly inconsistent state.
+        fn entries(&self) -> MutexGuard<'_, HashMap<String, AccountSecrets>> {
+            self.entries
+                .lock()
+                .expect("in-memory secret store lock is poisoned")
+        }
+    }
+
+    impl SecretStore for MemoryStore {
+        fn get(&self, alias: &str) -> Result<Option<AccountSecrets>, CliError> {
+            Ok(self.entries().get(alias).cloned())
+        }
+
+        fn set(&self, alias: &str, secrets: &AccountSecrets) -> Result<(), CliError> {
+            self.entries().insert(alias.into(), secrets.clone());
+            Ok(())
+        }
+
+        fn delete(&self, alias: &str) -> Result<(), CliError> {
+            self.entries().remove(alias);
+            Ok(())
+        }
+    }
 }
 
-impl SecretStore for MemoryStore {
-    fn get(&self, alias: &str) -> Result<Option<AccountSecrets>, CliError> {
-        Ok(self.entries.lock().unwrap().get(alias).cloned())
-    }
-
-    fn set(&self, alias: &str, secrets: &AccountSecrets) -> Result<(), CliError> {
-        self.entries
-            .lock()
-            .unwrap()
-            .insert(alias.into(), secrets.clone());
-        Ok(())
-    }
-
-    fn delete(&self, alias: &str) -> Result<(), CliError> {
-        self.entries.lock().unwrap().remove(alias);
-        Ok(())
-    }
-}
+#[cfg(test)]
+pub(crate) use memory::MemoryStore;
 
 #[cfg(test)]
 mod tests {

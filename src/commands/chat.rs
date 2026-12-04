@@ -11,10 +11,17 @@ fn chat_path(client: &CuClient) -> Result<String, CliError> {
 
 fn cursor_query(cursor: Option<String>) -> Vec<(String, String)> {
     cursor
-        .map(|cursor_value| vec![("cursor".to_string(), cursor_value)])
-        .unwrap_or_default()
+        .into_iter()
+        .map(|cursor_value| ("cursor".to_string(), cursor_value))
+        .collect()
 }
 
+/// Lists the workspace's chat channels; `fetch_all` follows the cursor and merges every page.
+///
+/// # Errors
+///
+/// Returns [`CliError::Usage`] if the client has no workspace id, and any error from a page request
+/// (see [`merge_cursor_pages`]).
 pub async fn channels(
     client: &CuClient,
     query: &[(String, String)],
@@ -25,11 +32,18 @@ pub async fn channels(
 }
 
 /// Builds the body `chat channel create` sends: `--name` merges into `data["name"]`.
+#[must_use]
 pub fn build_channel_create_body(mut data: Value, name: &str) -> Value {
     merge_flag(&mut data, "name", Some(name.to_string()));
     data
 }
 
+/// Creates a chat channel from `data`.
+///
+/// # Errors
+///
+/// Returns [`CliError::Usage`] if the client has no workspace id, and any error from the request
+/// (see [`CuClient::request`]).
 pub async fn channel_create(client: &CuClient, data: Value) -> Result<Value, CliError> {
     let path = format!("{}/channels", chat_path(client)?);
     let response = client
@@ -40,11 +54,18 @@ pub async fn channel_create(client: &CuClient, data: Value) -> Result<Value, Cli
 
 /// Builds the body `chat channel create-location` sends: `--location` (already-parsed JSON)
 /// merges into `data["location"]`.
+#[must_use]
 pub fn build_channel_create_location_body(mut data: Value, location: Value) -> Value {
     merge_flag(&mut data, "location", Some(location));
     data
 }
 
+/// Creates a chat channel scoped to the space, folder or list named in `data`.
+///
+/// # Errors
+///
+/// Returns [`CliError::Usage`] if the client has no workspace id, and any error from the request
+/// (see [`CuClient::request`]).
 pub async fn channel_create_location(client: &CuClient, data: Value) -> Result<Value, CliError> {
     let path = format!("{}/channels/location", chat_path(client)?);
     let response = client
@@ -53,6 +74,12 @@ pub async fn channel_create_location(client: &CuClient, data: Value) -> Result<V
     Ok(pass_through(response))
 }
 
+/// Creates (or fetches) the direct-message channel with the given users.
+///
+/// # Errors
+///
+/// Returns [`CliError::Usage`] if the client has no workspace id, and any error from the request
+/// (see [`CuClient::request`]).
 pub async fn channel_create_dm(client: &CuClient, user_ids: &[String]) -> Result<Value, CliError> {
     let path = format!("{}/channels/direct_message", chat_path(client)?);
     let body = json!({ "user_ids": user_ids });
@@ -62,6 +89,12 @@ pub async fn channel_create_dm(client: &CuClient, user_ids: &[String]) -> Result
     Ok(pass_through(response))
 }
 
+/// Fetches one chat channel.
+///
+/// # Errors
+///
+/// Returns [`CliError::Usage`] if the client has no workspace id, and any error from the request
+/// (see [`CuClient::request`]).
 pub async fn channel_get(client: &CuClient, channel_id: &str) -> Result<Value, CliError> {
     let path = format!("{}/channels/{channel_id}", chat_path(client)?);
     let response = client
@@ -70,6 +103,12 @@ pub async fn channel_get(client: &CuClient, channel_id: &str) -> Result<Value, C
     Ok(pass_through(response))
 }
 
+/// Updates a chat channel with the fields in `data`.
+///
+/// # Errors
+///
+/// Returns [`CliError::Usage`] if the client has no workspace id, and any error from the request
+/// (see [`CuClient::request`]).
 pub async fn channel_update(
     client: &CuClient,
     channel_id: &str,
@@ -84,6 +123,11 @@ pub async fn channel_update(
 
 /// ClickUp's delete returns 204 with no body; synthesize an acknowledgement instead of
 /// surfacing the bare status code.
+///
+/// # Errors
+///
+/// Returns [`CliError::Usage`] if the client has no workspace id, and any error from the request
+/// (see [`CuClient::request`]).
 pub async fn channel_delete(client: &CuClient, channel_id: &str) -> Result<Value, CliError> {
     let path = format!("{}/channels/{channel_id}", chat_path(client)?);
     client
@@ -92,6 +136,12 @@ pub async fn channel_delete(client: &CuClient, channel_id: &str) -> Result<Value
     Ok(json!({"deleted": true, "channel_id": channel_id}))
 }
 
+/// Lists a channel's members; `cursor` fetches one page, `fetch_all` merges every page.
+///
+/// # Errors
+///
+/// Returns [`CliError::Usage`] if the client has no workspace id, and any error from a page request
+/// (see [`merge_cursor_pages`]).
 pub async fn channel_members(
     client: &CuClient,
     channel_id: &str,
@@ -102,6 +152,12 @@ pub async fn channel_members(
     merge_cursor_pages(client, &path, &cursor_query(cursor), "data", fetch_all).await
 }
 
+/// Lists a channel's followers; `cursor` fetches one page, `fetch_all` merges every page.
+///
+/// # Errors
+///
+/// Returns [`CliError::Usage`] if the client has no workspace id, and any error from a page request
+/// (see [`merge_cursor_pages`]).
 pub async fn channel_followers(
     client: &CuClient,
     channel_id: &str,
@@ -112,6 +168,12 @@ pub async fn channel_followers(
     merge_cursor_pages(client, &path, &cursor_query(cursor), "data", fetch_all).await
 }
 
+/// Lists a channel's messages; `cursor` fetches one page, `fetch_all` merges every page.
+///
+/// # Errors
+///
+/// Returns [`CliError::Usage`] if the client has no workspace id, and any error from a page request
+/// (see [`merge_cursor_pages`]).
 pub async fn messages(
     client: &CuClient,
     channel_id: &str,
@@ -126,6 +188,7 @@ pub async fn messages(
 /// neither `--type` nor an existing `--data` `"type"` key is present — an explicit `--type`
 /// always wins, and an unset `--type` never clobbers a type already supplied via `--data`.
 /// `--content` always overwrites `data["content"]`, same as every other flag-over-data merge.
+#[must_use]
 pub fn build_send_body(mut data: Value, content: &str, message_type: Option<&str>) -> Value {
     if let Some(message_type) = message_type {
         merge_flag(&mut data, "type", Some(message_type.to_string()));
@@ -136,6 +199,12 @@ pub fn build_send_body(mut data: Value, content: &str, message_type: Option<&str
     data
 }
 
+/// Sends the message in `data` to a channel.
+///
+/// # Errors
+///
+/// Returns [`CliError::Usage`] if the client has no workspace id, and any error from the request
+/// (see [`CuClient::request`]).
 pub async fn send(client: &CuClient, channel_id: &str, data: Value) -> Result<Value, CliError> {
     let path = format!("{}/channels/{channel_id}/messages", chat_path(client)?);
     let response = client
@@ -144,6 +213,12 @@ pub async fn send(client: &CuClient, channel_id: &str, data: Value) -> Result<Va
     Ok(pass_through(response))
 }
 
+/// Updates a chat message with the fields in `data`.
+///
+/// # Errors
+///
+/// Returns [`CliError::Usage`] if the client has no workspace id, and any error from the request
+/// (see [`CuClient::request`]).
 pub async fn message_update(
     client: &CuClient,
     message_id: &str,
@@ -158,6 +233,11 @@ pub async fn message_update(
 
 /// ClickUp's delete returns 204 with no body; synthesize an acknowledgement instead of
 /// surfacing the bare status code.
+///
+/// # Errors
+///
+/// Returns [`CliError::Usage`] if the client has no workspace id, and any error from the request
+/// (see [`CuClient::request`]).
 pub async fn message_delete(client: &CuClient, message_id: &str) -> Result<Value, CliError> {
     let path = format!("{}/messages/{message_id}", chat_path(client)?);
     client
@@ -166,6 +246,12 @@ pub async fn message_delete(client: &CuClient, message_id: &str) -> Result<Value
     Ok(json!({"deleted": true, "message_id": message_id}))
 }
 
+/// Lists the replies to a message; `cursor` fetches one page, `fetch_all` merges every page.
+///
+/// # Errors
+///
+/// Returns [`CliError::Usage`] if the client has no workspace id, and any error from a page request
+/// (see [`merge_cursor_pages`]).
 pub async fn replies(
     client: &CuClient,
     message_id: &str,
@@ -177,11 +263,18 @@ pub async fn replies(
 }
 
 /// Builds the body `chat reply` sends: `--content` merges into `data["content"]`.
+#[must_use]
 pub fn build_reply_body(mut data: Value, content: &str) -> Value {
     merge_flag(&mut data, "content", Some(content.to_string()));
     data
 }
 
+/// Posts the reply in `data` to a message.
+///
+/// # Errors
+///
+/// Returns [`CliError::Usage`] if the client has no workspace id, and any error from the request
+/// (see [`CuClient::request`]).
 pub async fn reply(client: &CuClient, message_id: &str, data: Value) -> Result<Value, CliError> {
     let path = format!("{}/messages/{message_id}/replies", chat_path(client)?);
     let response = client
@@ -190,6 +283,12 @@ pub async fn reply(client: &CuClient, message_id: &str, data: Value) -> Result<V
     Ok(pass_through(response))
 }
 
+/// Lists the reactions on a message; `cursor` fetches one page, `fetch_all` merges every page.
+///
+/// # Errors
+///
+/// Returns [`CliError::Usage`] if the client has no workspace id, and any error from a page request
+/// (see [`merge_cursor_pages`]).
 pub async fn reactions(
     client: &CuClient,
     message_id: &str,
@@ -200,6 +299,12 @@ pub async fn reactions(
     merge_cursor_pages(client, &path, &cursor_query(cursor), "data", fetch_all).await
 }
 
+/// Adds the `reaction` emoji to a message.
+///
+/// # Errors
+///
+/// Returns [`CliError::Usage`] if the client has no workspace id, and any error from the request
+/// (see [`CuClient::request`]).
 pub async fn react(client: &CuClient, message_id: &str, reaction: &str) -> Result<Value, CliError> {
     let path = format!("{}/messages/{message_id}/reactions", chat_path(client)?);
     let body = json!({"reaction": reaction});
@@ -214,6 +319,11 @@ pub async fn react(client: &CuClient, message_id: &str, reaction: &str) -> Resul
 /// like `+`, e.g. `"+1"`) interpolated into the URL path, so it's percent-encoded first — a
 /// raw `+`/space/`/` here would otherwise malform or misdirect the request (`client.rs`'s
 /// `resolve_url` does no escaping of its own).
+///
+/// # Errors
+///
+/// Returns [`CliError::Usage`] if the client has no workspace id, and any error from the request
+/// (see [`CuClient::request`]).
 pub async fn unreact(
     client: &CuClient,
     message_id: &str,
@@ -230,6 +340,12 @@ pub async fn unreact(
     Ok(json!({"deleted": true, "message_id": message_id, "reaction": reaction}))
 }
 
+/// Lists the users tagged in a message.
+///
+/// # Errors
+///
+/// Returns [`CliError::Usage`] if the client has no workspace id, and any error from the request
+/// (see [`CuClient::request`]).
 pub async fn tagged_users(client: &CuClient, message_id: &str) -> Result<Value, CliError> {
     let path = format!("{}/messages/{message_id}/tagged_users", chat_path(client)?);
     let response = client
