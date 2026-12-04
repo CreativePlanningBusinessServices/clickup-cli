@@ -9,6 +9,11 @@ use crate::commands::{
 };
 use crate::error::CliError;
 
+/// Creates a task in a list from `data`.
+///
+/// # Errors
+///
+/// Returns any error from the request (see [`CuClient::request`]).
 pub async fn create(client: &CuClient, list_id: &str, data: Value) -> Result<Value, CliError> {
     let path = format!("/api/v2/list/{list_id}/task");
     let response = client
@@ -17,6 +22,12 @@ pub async fn create(client: &CuClient, list_id: &str, data: Value) -> Result<Val
     Ok(pass_through(response))
 }
 
+/// Fetches one task, optionally with its subtasks and a markdown description.
+///
+/// # Errors
+///
+/// Returns [`CliError::Usage`] if `custom_id` is set and the client has no workspace id, and any
+/// error from the request (see [`CuClient::request`]).
 pub async fn get(
     client: &CuClient,
     task_id: &str,
@@ -40,6 +51,11 @@ pub async fn get(
 /// ClickUp's PUT /task silently ignores a `custom_fields` key — it returns 200 with the old
 /// field values, so a caller can't tell the write was dropped (create's POST honors it; only
 /// update is affected). Reject the body up front and point at the endpoint that works.
+///
+/// # Errors
+///
+/// Returns [`CliError::Usage`] if `data` contains `custom_fields`, or if `custom_id` is set and the
+/// client has no workspace id, and any error from the request (see [`CuClient::request`]).
 pub async fn update(
     client: &CuClient,
     task_id: &str,
@@ -63,6 +79,11 @@ pub async fn update(
 
 /// ClickUp's delete returns 204 with no body; synthesize an acknowledgement instead of
 /// surfacing the bare status code.
+///
+/// # Errors
+///
+/// Returns [`CliError::Usage`] if `custom_id` is set and the client has no workspace id, and any
+/// error from the request (see [`CuClient::request`]).
 pub async fn delete(client: &CuClient, task_id: &str, custom_id: bool) -> Result<Value, CliError> {
     let path = format!("/api/v2/task/{task_id}");
     let query = custom_id_query(client, custom_id)?;
@@ -72,6 +93,8 @@ pub async fn delete(client: &CuClient, task_id: &str, custom_id: bool) -> Result
     Ok(json!({"deleted": true, "id": task_id}))
 }
 
+// Each bool is an independent on/off query parameter of ClickUp's task-listing endpoints.
+#[allow(clippy::struct_excessive_bools)]
 pub struct TaskListArgs {
     pub archived: bool,
     pub include_closed: bool,
@@ -91,6 +114,10 @@ pub struct TaskListArgs {
 /// Pure query-building shared by `list` and `filter`. Repeatable `--status`/`--assignee`
 /// fan out to one `statuses[]`/`assignees[]` pair per value, matching how ClickUp expects
 /// repeated array query params.
+///
+/// # Errors
+///
+/// Returns [`CliError::Usage`] if any `extra_query` entry has no `=`.
 pub fn build_task_query(args: &TaskListArgs) -> Result<Vec<(String, String)>, CliError> {
     let mut query = vec![
         ("archived".to_string(), args.archived.to_string()),
@@ -120,6 +147,12 @@ pub fn build_task_query(args: &TaskListArgs) -> Result<Vec<(String, String)>, Cl
     Ok(query)
 }
 
+/// Lists the tasks in a list; `page` fetches one page, `fetch_all` merges every page.
+///
+/// # Errors
+///
+/// Returns [`CliError::Usage`] if any `extra_query` entry has no `=`, and any error from a page
+/// request (see [`merge_task_pages`]).
 pub async fn list(
     client: &CuClient,
     list_id: &str,
@@ -134,6 +167,11 @@ pub async fn list(
 
 /// Team-scoped "filtered team tasks" endpoint. Unlike `list`, ClickUp doesn't send a
 /// `last_page` flag here — `merge_task_pages` falls back to stopping on a short page.
+///
+/// # Errors
+///
+/// Returns [`CliError::Usage`] if the client has no workspace id or any `extra_query` entry has no
+/// `=`, and any error from a page request (see [`merge_task_pages`]).
 pub async fn filter(
     client: &CuClient,
     args: &TaskListArgs,
@@ -149,6 +187,11 @@ pub async fn filter(
 /// Moves a task to a different list — ClickUp's v3 "home list" endpoint, distinct from `list
 /// add-task`/`list remove-task` (which add/remove additional list memberships when the Tasks
 /// in Multiple Lists ClickApp is enabled).
+///
+/// # Errors
+///
+/// Returns [`CliError::Usage`] if the client has no workspace id, and any error from the request
+/// (see [`CuClient::request`]).
 pub async fn move_task(client: &CuClient, task_id: &str, list_id: &str) -> Result<Value, CliError> {
     let workspace_id = client.workspace_id()?;
     let path = format!("/api/v3/workspaces/{workspace_id}/tasks/{task_id}/home_list/{list_id}");
@@ -158,6 +201,11 @@ pub async fn move_task(client: &CuClient, task_id: &str, list_id: &str) -> Resul
     Ok(pass_through(response))
 }
 
+/// Merges the source tasks into the target task.
+///
+/// # Errors
+///
+/// Returns any error from the request (see [`CuClient::request`]).
 pub async fn merge(
     client: &CuClient,
     target_task_id: &str,
@@ -171,6 +219,11 @@ pub async fn merge(
     Ok(pass_through(response))
 }
 
+/// Creates a task named `name` in a list from one of the list's task templates.
+///
+/// # Errors
+///
+/// Returns any error from the request (see [`CuClient::request`]).
 pub async fn from_template(
     client: &CuClient,
     list_id: &str,
@@ -185,6 +238,11 @@ pub async fn from_template(
     Ok(pass_through(response))
 }
 
+/// Lists the members assigned to a task.
+///
+/// # Errors
+///
+/// Returns any error from the request (see [`CuClient::request`]).
 pub async fn members(client: &CuClient, task_id: &str) -> Result<Value, CliError> {
     let path = format!("/api/v2/task/{task_id}/member");
     let response = client
@@ -195,6 +253,11 @@ pub async fn members(client: &CuClient, task_id: &str) -> Result<Value, CliError
 
 /// A single task id hits the per-task endpoint; more than one switches to the bulk endpoint,
 /// which takes one `task_ids` query pair per id instead of a path segment.
+///
+/// # Errors
+///
+/// Returns [`CliError::Usage`] if `custom_id` is set and the client has no workspace id, and any
+/// error from the request (see [`CuClient::request`]).
 pub async fn time_in_status(
     client: &CuClient,
     task_ids: &[String],
@@ -219,6 +282,11 @@ pub async fn time_in_status(
 /// it's percent-encoded first — `client.rs`'s `resolve_url` does no escaping of its own, and a
 /// raw space or `/` here would otherwise malform or misdirect the request. Mirrors
 /// `tag::encode_tag_name`/`chat::unreact`.
+///
+/// # Errors
+///
+/// Returns [`CliError::Usage`] if `custom_id` is set and the client has no workspace id, and any
+/// error from the request (see [`CuClient::request`]).
 pub async fn tag_add(
     client: &CuClient,
     task_id: &str,
@@ -237,6 +305,11 @@ pub async fn tag_add(
 }
 
 /// See `tag_add` on why `tag_name` is percent-encoded before it's spliced into the path.
+///
+/// # Errors
+///
+/// Returns [`CliError::Usage`] if `custom_id` is set and the client has no workspace id, and any
+/// error from the request (see [`CuClient::request`]).
 pub async fn tag_remove(
     client: &CuClient,
     task_id: &str,
@@ -254,6 +327,12 @@ pub async fn tag_remove(
     Ok(pass_through(response))
 }
 
+/// Adds a dependency link to a task: a task it `depends_on`, or a task it is a `dependency_of`.
+///
+/// # Errors
+///
+/// Returns [`CliError::Usage`] if `custom_id` is set and the client has no workspace id, and any
+/// error from the request (see [`CuClient::request`]).
 pub async fn dependency_add(
     client: &CuClient,
     task_id: &str,
@@ -278,6 +357,11 @@ pub async fn dependency_add(
 
 /// Unlike `dependency_add`, ClickUp's delete takes `depends_on`/`dependency_of` as query
 /// params rather than a JSON body.
+///
+/// # Errors
+///
+/// Returns [`CliError::Usage`] if `custom_id` is set and the client has no workspace id, and any
+/// error from the request (see [`CuClient::request`]).
 pub async fn dependency_remove(
     client: &CuClient,
     task_id: &str,
@@ -299,6 +383,12 @@ pub async fn dependency_remove(
     Ok(pass_through(response))
 }
 
+/// Links a task to the task `links_to`.
+///
+/// # Errors
+///
+/// Returns [`CliError::Usage`] if `custom_id` is set and the client has no workspace id, and any
+/// error from the request (see [`CuClient::request`]).
 pub async fn link_add(
     client: &CuClient,
     task_id: &str,
@@ -313,6 +403,12 @@ pub async fn link_add(
     Ok(pass_through(response))
 }
 
+/// Removes the link between a task and the task `links_to`.
+///
+/// # Errors
+///
+/// Returns [`CliError::Usage`] if `custom_id` is set and the client has no workspace id, and any
+/// error from the request (see [`CuClient::request`]).
 pub async fn link_remove(
     client: &CuClient,
     task_id: &str,
@@ -331,6 +427,11 @@ pub async fn link_remove(
 /// the whole file into memory up front — `request_multipart` sends once with no retry (a
 /// `reqwest::multipart::Form` isn't `Clone`, so it can't be rebuilt per attempt), so a
 /// missing/unreadable file is caught here as a `Usage` error before any request goes out.
+///
+/// # Errors
+///
+/// Returns [`CliError::Usage`] if `file_path` cannot be read, or if `custom_id` is set and the
+/// client has no workspace id, and any error from the upload (see [`CuClient::request_multipart`]).
 pub async fn attach(
     client: &CuClient,
     task_id: &str,
@@ -342,10 +443,10 @@ pub async fn attach(
         CliError::Usage(format!("cannot read {}: {io_error}", file_path.display()))
     })?;
     let attachment_name = filename.unwrap_or_else(|| {
-        file_path
-            .file_name()
-            .map(|name| name.to_string_lossy().into_owned())
-            .unwrap_or_else(|| "attachment".to_string())
+        file_path.file_name().map_or_else(
+            || "attachment".to_string(),
+            |name| name.to_string_lossy().into_owned(),
+        )
     });
     let part = reqwest::multipart::Part::bytes(file_bytes).file_name(attachment_name);
     let form = reqwest::multipart::Form::new().part("attachment", part);
@@ -358,6 +459,11 @@ pub async fn attach(
 /// Lists a task's attachments via the v3 cursor-paginated endpoint. `cursor` fetches one page
 /// from a specific offset; `fetch_all` (`--all`) follows `next_cursor` via `merge_cursor_pages`
 /// until it stops, merging every page's `"attachments"` array into one envelope.
+///
+/// # Errors
+///
+/// Returns [`CliError::Usage`] if the client has no workspace id, and any error from a page request
+/// (see [`merge_cursor_pages`]).
 pub async fn attachments(
     client: &CuClient,
     task_id: &str,

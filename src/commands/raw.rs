@@ -3,6 +3,12 @@ use serde_json::{Value, json};
 use crate::client::CuClient;
 use crate::error::CliError;
 
+/// Sends an arbitrary request and returns its JSON body, or `{"status": <code>}` when the response
+/// has no body.
+///
+/// # Errors
+///
+/// Returns any error from the request (see [`CuClient::request_with_headers`]).
 pub async fn call(
     client: &CuClient,
     method: reqwest::Method,

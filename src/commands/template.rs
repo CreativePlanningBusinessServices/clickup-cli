@@ -22,6 +22,11 @@ impl TemplateKind {
 }
 
 /// `page` is required by ClickUp's template endpoints; defaults to `0` when not given.
+///
+/// # Errors
+///
+/// Returns [`CliError::Usage`] if the client has no workspace id, and any error from the request
+/// (see [`CuClient::request`]).
 pub async fn list(
     client: &CuClient,
     kind: TemplateKind,

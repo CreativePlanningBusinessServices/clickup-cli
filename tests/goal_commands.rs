@@ -28,7 +28,7 @@ async fn goal_create_posts_to_team_path() {
     Mock::given(method("POST"))
         .and(path("/api/v2/team/9001/goal"))
         .and(body_json(
-            json!({"name": "Q3 targets", "due_date": 1756684800000i64}),
+            json!({"name": "Q3 targets", "due_date": 1_756_684_800_000_i64}),
         ))
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({"goal": {"id": "g1"}})))
         .expect(1)
@@ -37,7 +37,7 @@ async fn goal_create_posts_to_team_path() {
 
     let result = goal::create(
         &common::client_for(&server),
-        json!({"name": "Q3 targets", "due_date": 1756684800000i64}),
+        json!({"name": "Q3 targets", "due_date": 1_756_684_800_000_i64}),
     )
     .await
     .unwrap();

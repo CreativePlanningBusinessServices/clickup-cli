@@ -13,6 +13,16 @@ pub struct AccountContext {
     pub client: CuClient,
 }
 
+/// Builds the [`AccountContext`] for the selected account from the on-disk config, the
+/// environment and the OS keychain. The account is chosen as in [`Config::resolve_alias`]:
+/// `account_flag`, then `CLICKUP_ACCOUNT`, then the configured default. `workspace_flag`
+/// overrides the account's configured workspace, and `CLICKUP_API_BASE` overrides the API base.
+///
+/// # Errors
+///
+/// Returns [`CliError::Usage`] if the config cannot be located or loaded, or no valid account is
+/// selected. Returns [`CliError::Auth`] if the account has no stored credentials or the keychain
+/// fails.
 pub fn context_for(
     account_flag: Option<&str>,
     workspace_flag: Option<&str>,
@@ -33,6 +43,12 @@ pub fn context_for(
 
 /// Testable inner half of `context_for`: every input that would otherwise come from disk,
 /// the environment, or the real keychain is passed in.
+///
+/// # Errors
+///
+/// Returns [`CliError::Usage`] if no valid account is selected (see [`Config::resolve_alias`]).
+/// Returns [`CliError::Auth`] if `store` holds no credentials for the account, and any error
+/// from `store` itself.
 pub fn context_from(
     config: &Config,
     account_flag: Option<&str>,
@@ -49,18 +65,15 @@ pub fn context_from(
         ))
     })?;
     let auth_header = auth_header_for(&secrets);
-    let base = env_base
-        .map(str::to_string)
-        .unwrap_or_else(|| DEFAULT_BASE.to_string());
-    let workspace_id = workspace_flag
-        .map(str::to_string)
-        .unwrap_or_else(|| entry.workspace_id.clone());
+    let base = env_base.unwrap_or(DEFAULT_BASE);
+    let workspace_id = workspace_flag.map_or_else(|| entry.workspace_id.clone(), str::to_string);
     let client = CuClient::new(base, auth_header, Some(workspace_id));
     Ok(AccountContext { alias, client })
 }
 
 /// ClickUp's Authorization header differs by credential kind: personal `pk_` tokens are
 /// sent verbatim, but OAuth access tokens need the `Bearer ` prefix.
+#[must_use]
 pub fn auth_header_for(secrets: &AccountSecrets) -> String {
     match secrets {
         AccountSecrets::Token { token } => token.clone(),

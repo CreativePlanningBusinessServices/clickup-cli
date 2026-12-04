@@ -4,6 +4,12 @@ use crate::client::CuClient;
 use crate::commands::pass_through;
 use crate::error::CliError;
 
+/// Lists the lists in a folder, or the folderless lists directly in a space.
+///
+/// # Errors
+///
+/// Returns [`CliError::Usage`] unless exactly one of `folder_id` and `space_id` is given, and any
+/// error from the request (see [`CuClient::request`]).
 pub async fn list(
     client: &CuClient,
     folder_id: Option<&str>,
@@ -18,6 +24,11 @@ pub async fn list(
     Ok(pass_through(response))
 }
 
+/// Fetches one list.
+///
+/// # Errors
+///
+/// Returns any error from the request (see [`CuClient::request`]).
 pub async fn get(client: &CuClient, list_id: &str) -> Result<Value, CliError> {
     let path = format!("/api/v2/list/{list_id}");
     let response = client
@@ -26,6 +37,12 @@ pub async fn get(client: &CuClient, list_id: &str) -> Result<Value, CliError> {
     Ok(pass_through(response))
 }
 
+/// Creates a list in a folder, or a folderless list directly in a space, from `data`.
+///
+/// # Errors
+///
+/// Returns [`CliError::Usage`] unless exactly one of `folder_id` and `space_id` is given, and any
+/// error from the request (see [`CuClient::request`]).
 pub async fn create(
     client: &CuClient,
     folder_id: Option<&str>,
@@ -39,6 +56,11 @@ pub async fn create(
     Ok(pass_through(response))
 }
 
+/// Updates a list with the fields in `data`.
+///
+/// # Errors
+///
+/// Returns any error from the request (see [`CuClient::request`]).
 pub async fn update(client: &CuClient, list_id: &str, data: Value) -> Result<Value, CliError> {
     let path = format!("/api/v2/list/{list_id}");
     let response = client
@@ -49,6 +71,10 @@ pub async fn update(client: &CuClient, list_id: &str, data: Value) -> Result<Val
 
 /// ClickUp's delete returns 204 with no body; synthesize an acknowledgement instead of
 /// surfacing the bare status code.
+///
+/// # Errors
+///
+/// Returns any error from the request (see [`CuClient::request`]).
 pub async fn delete(client: &CuClient, list_id: &str) -> Result<Value, CliError> {
     let path = format!("/api/v2/list/{list_id}");
     client
@@ -57,6 +83,11 @@ pub async fn delete(client: &CuClient, list_id: &str) -> Result<Value, CliError>
     Ok(json!({"deleted": true, "id": list_id}))
 }
 
+/// Lists the members of a list.
+///
+/// # Errors
+///
+/// Returns any error from the request (see [`CuClient::request`]).
 pub async fn members(client: &CuClient, list_id: &str) -> Result<Value, CliError> {
     let path = format!("/api/v2/list/{list_id}/member");
     let response = client
@@ -65,6 +96,12 @@ pub async fn members(client: &CuClient, list_id: &str) -> Result<Value, CliError
     Ok(pass_through(response))
 }
 
+/// Creates a list in a folder or space from a list template, with the overrides in `data`.
+///
+/// # Errors
+///
+/// Returns [`CliError::Usage`] unless exactly one of `folder_id` and `space_id` is given, and any
+/// error from the request (see [`CuClient::request`]).
 pub async fn from_template(
     client: &CuClient,
     folder_id: Option<&str>,
@@ -82,10 +119,19 @@ pub async fn from_template(
 
 /// Requires the Tasks in Multiple Lists ClickApp to be enabled on the workspace; without it
 /// ClickUp rejects the call and the error passes through unmodified as `kind: "api"`.
+///
+/// # Errors
+///
+/// Returns any error from the request (see [`CuClient::request`]).
 pub async fn add_task(client: &CuClient, list_id: &str, task_id: &str) -> Result<Value, CliError> {
     task_membership(client, reqwest::Method::POST, list_id, task_id).await
 }
 
+/// Removes a task from a list it was added to with [`add_task`].
+///
+/// # Errors
+///
+/// Returns any error from the request (see [`CuClient::request`]).
 pub async fn remove_task(
     client: &CuClient,
     list_id: &str,

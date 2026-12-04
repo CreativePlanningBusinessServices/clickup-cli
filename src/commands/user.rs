@@ -9,6 +9,12 @@ fn user_path(client: &CuClient, user_id: &str) -> Result<String, CliError> {
     Ok(format!("/api/v2/team/{workspace_id}/user/{user_id}"))
 }
 
+/// Fetches one workspace member.
+///
+/// # Errors
+///
+/// Returns [`CliError::Usage`] if the client has no workspace id, and any error from the request
+/// (see [`CuClient::request`]).
 pub async fn get(
     client: &CuClient,
     user_id: &str,
@@ -27,6 +33,7 @@ pub async fn get(
 
 /// Builds the body `user invite` sends: `email` always set; `--admin` merges `data["admin"] =
 /// true` only when the flag is actually passed; `--custom-role-id` merges when given.
+#[must_use]
 pub fn build_invite_body(email: &str, admin: bool, custom_role_id: Option<i64>) -> Value {
     let mut body = json!({"email": email});
     if admin {
@@ -36,6 +43,12 @@ pub fn build_invite_body(email: &str, admin: bool, custom_role_id: Option<i64>) 
     body
 }
 
+/// Invites `email` to the workspace, optionally as an admin or with a custom role.
+///
+/// # Errors
+///
+/// Returns [`CliError::Usage`] if the client has no workspace id, and any error from the request
+/// (see [`CuClient::request`]).
 pub async fn invite(
     client: &CuClient,
     email: &str,
@@ -51,6 +64,12 @@ pub async fn invite(
     Ok(pass_through(response))
 }
 
+/// Updates a workspace member with the fields in `data`.
+///
+/// # Errors
+///
+/// Returns [`CliError::Usage`] if the client has no workspace id, and any error from the request
+/// (see [`CuClient::request`]).
 pub async fn edit(client: &CuClient, user_id: &str, data: Value) -> Result<Value, CliError> {
     let path = user_path(client, user_id)?;
     let response = client
@@ -61,6 +80,11 @@ pub async fn edit(client: &CuClient, user_id: &str, data: Value) -> Result<Value
 
 /// ClickUp's remove returns 204 with no body; synthesize an acknowledgement instead of
 /// surfacing the bare status code.
+///
+/// # Errors
+///
+/// Returns [`CliError::Usage`] if the client has no workspace id, and any error from the request
+/// (see [`CuClient::request`]).
 pub async fn remove(client: &CuClient, user_id: &str) -> Result<Value, CliError> {
     let path = user_path(client, user_id)?;
     client

@@ -1,0 +1,6 @@
+allow-unwrap-in-tests = true
+allow-expect-in-tests = true
+allow-panic-in-tests = true
+# These appear in clap doc comments, which are rendered verbatim as --help text and so cannot take
+# backticks. `space_id"` is how clippy tokenizes the JSON example `{"space_id": "123"}`.
+doc-valid-idents = ["ClickUp", "ClickApp", "CLICKUP_ACCOUNT", "CLAUDE_CONFIG_DIR", "GITHUB_TOKEN", "custom_fields", "space_ids", "project_ids", "list_ids", "target_task_id", "file_path", "value_options", "space_id\"", ".."]

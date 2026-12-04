@@ -6,7 +6,7 @@ pub const TEST_WORKSPACE: &str = "9001";
 
 pub fn client_for(server: &MockServer) -> CuClient {
     CuClient::new(
-        server.uri(),
+        &server.uri(),
         "TEST_TOKEN".into(),
         Some(TEST_WORKSPACE.into()),
     )

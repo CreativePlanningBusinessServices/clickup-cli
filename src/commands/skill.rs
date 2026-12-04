@@ -29,14 +29,18 @@ pub enum TargetSource {
 /// `~/.claude` won't exist yet, and silently creating it just to drop a skill file there would
 /// be a surprise. So the home fallback additionally skips when `~/.claude` itself doesn't
 /// already exist — `resolve_target` is pure and can't check that, hence the disk check here.
+///
+/// # Errors
+///
+/// Returns [`CliError::Usage`] if the target directory cannot be created or the file cannot be
+/// written.
 pub fn install(dir_flag: Option<&Path>) -> Result<Value, CliError> {
     let claude_config_dir_env = std::env::var("CLAUDE_CONFIG_DIR").ok();
     let home = directories::UserDirs::new().map(|dirs| dirs.home_dir().to_path_buf());
     let target = resolve_target(dir_flag, claude_config_dir_env.as_deref(), home.as_deref());
 
-    let (path, source) = match target {
-        Err(_) => return Ok(skip_no_config_dir(None)),
-        Ok(resolved) => resolved,
+    let Ok((path, source)) = target else {
+        return Ok(skip_no_config_dir(None));
     };
 
     if source == TargetSource::HomeFallback {
@@ -87,6 +91,11 @@ fn skip_no_config_dir(path: Option<&Path>) -> Value {
 /// `install` can apply its disk-facing checks (see `install`'s doc comment). A directory that
 /// already names `SKILL.md` is used verbatim rather than having it appended again. Errs only
 /// when none of the three sources is available — `install` turns that into a non-fatal skip.
+///
+/// # Errors
+///
+/// Returns [`CliError::Usage`] if there is no `dir_flag`, no non-empty `claude_config_dir_env` and
+/// no `home`.
 pub fn resolve_target(
     dir_flag: Option<&Path>,
     claude_config_dir_env: Option<&str>,

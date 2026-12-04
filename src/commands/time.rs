@@ -19,6 +19,7 @@ pub struct TimeListArgs {
 
 /// Pure query-building for `time list`, so the date-window/location/billable filters are
 /// testable without a mock server.
+#[must_use]
 pub fn build_list_query(args: &TimeListArgs) -> Vec<(String, String)> {
     let mut query = Vec::new();
     if let Some(start_date) = args.start_date {
@@ -58,6 +59,11 @@ pub fn build_list_query(args: &TimeListArgs) -> Vec<(String, String)> {
 /// on an entry in the response means that timer is currently running (ClickUp counts up from a
 /// negative "elapsed so far" value rather than sending a separate running flag) — surfaced
 /// as-is, not translated, since agents consuming this JSON should see the raw API shape.
+///
+/// # Errors
+///
+/// Returns [`CliError::Usage`] if the client has no workspace id, and any error from the request
+/// (see [`CuClient::request`]).
 pub async fn list(client: &CuClient, args: &TimeListArgs) -> Result<Value, CliError> {
     let workspace_id = client.workspace_id()?;
     let path = format!("/api/v2/team/{workspace_id}/time_entries");
@@ -68,6 +74,12 @@ pub async fn list(client: &CuClient, args: &TimeListArgs) -> Result<Value, CliEr
     Ok(pass_through(response))
 }
 
+/// Fetches one time entry.
+///
+/// # Errors
+///
+/// Returns [`CliError::Usage`] if the client has no workspace id, and any error from the request
+/// (see [`CuClient::request`]).
 pub async fn get(client: &CuClient, timer_id: &str) -> Result<Value, CliError> {
     let workspace_id = client.workspace_id()?;
     let path = format!("/api/v2/team/{workspace_id}/time_entries/{timer_id}");
@@ -94,6 +106,11 @@ pub fn build_entry_body(
 
 /// `data["start"]` plus either `data["duration"]` or `data["end"]` — which combination is
 /// required/accepted is validated by the API, not the CLI.
+///
+/// # Errors
+///
+/// Returns [`CliError::Usage`] if the client has no workspace id, and any error from the request
+/// (see [`CuClient::request`]).
 pub async fn create(client: &CuClient, data: Value) -> Result<Value, CliError> {
     let workspace_id = client.workspace_id()?;
     let path = format!("/api/v2/team/{workspace_id}/time_entries");
@@ -103,6 +120,12 @@ pub async fn create(client: &CuClient, data: Value) -> Result<Value, CliError> {
     Ok(pass_through(response))
 }
 
+/// Updates a time entry with the fields in `data`.
+///
+/// # Errors
+///
+/// Returns [`CliError::Usage`] if the client has no workspace id, and any error from the request
+/// (see [`CuClient::request`]).
 pub async fn update(client: &CuClient, timer_id: &str, data: Value) -> Result<Value, CliError> {
     let workspace_id = client.workspace_id()?;
     let path = format!("/api/v2/team/{workspace_id}/time_entries/{timer_id}");
@@ -114,6 +137,11 @@ pub async fn update(client: &CuClient, timer_id: &str, data: Value) -> Result<Va
 
 /// ClickUp's delete returns 204 with no body; synthesize an acknowledgement instead of
 /// surfacing the bare status code.
+///
+/// # Errors
+///
+/// Returns [`CliError::Usage`] if the client has no workspace id, and any error from the request
+/// (see [`CuClient::request`]).
 pub async fn delete(client: &CuClient, timer_id: &str) -> Result<Value, CliError> {
     let workspace_id = client.workspace_id()?;
     let path = format!("/api/v2/team/{workspace_id}/time_entries/{timer_id}");
@@ -123,6 +151,12 @@ pub async fn delete(client: &CuClient, timer_id: &str) -> Result<Value, CliError
     Ok(json!({"deleted": true, "id": timer_id}))
 }
 
+/// Fetches a time entry's edit history.
+///
+/// # Errors
+///
+/// Returns [`CliError::Usage`] if the client has no workspace id, and any error from the request
+/// (see [`CuClient::request`]).
 pub async fn history(client: &CuClient, timer_id: &str) -> Result<Value, CliError> {
     let workspace_id = client.workspace_id()?;
     let path = format!("/api/v2/team/{workspace_id}/time_entries/{timer_id}/history");
@@ -134,6 +168,11 @@ pub async fn history(client: &CuClient, timer_id: &str) -> Result<Value, CliErro
 
 /// The currently running timer for `assignee` (or the token's own user when omitted). Note: a
 /// negative `duration` in the response means the timer is running — see `list`'s doc comment.
+///
+/// # Errors
+///
+/// Returns [`CliError::Usage`] if the client has no workspace id, and any error from the request
+/// (see [`CuClient::request`]).
 pub async fn current(client: &CuClient, assignee: Option<&str>) -> Result<Value, CliError> {
     let workspace_id = client.workspace_id()?;
     let path = format!("/api/v2/team/{workspace_id}/time_entries/current");
@@ -147,6 +186,12 @@ pub async fn current(client: &CuClient, assignee: Option<&str>) -> Result<Value,
     Ok(pass_through(response))
 }
 
+/// Starts a timer from `data`.
+///
+/// # Errors
+///
+/// Returns [`CliError::Usage`] if the client has no workspace id, and any error from the request
+/// (see [`CuClient::request`]).
 pub async fn start(client: &CuClient, data: Value) -> Result<Value, CliError> {
     let workspace_id = client.workspace_id()?;
     let path = format!("/api/v2/team/{workspace_id}/time_entries/start");
@@ -156,6 +201,12 @@ pub async fn start(client: &CuClient, data: Value) -> Result<Value, CliError> {
     Ok(pass_through(response))
 }
 
+/// Stops the currently running timer.
+///
+/// # Errors
+///
+/// Returns [`CliError::Usage`] if the client has no workspace id, and any error from the request
+/// (see [`CuClient::request`]).
 pub async fn stop(client: &CuClient) -> Result<Value, CliError> {
     let workspace_id = client.workspace_id()?;
     let path = format!("/api/v2/team/{workspace_id}/time_entries/stop");
@@ -165,6 +216,12 @@ pub async fn stop(client: &CuClient) -> Result<Value, CliError> {
     Ok(pass_through(response))
 }
 
+/// Lists the tags used on time entries in the workspace.
+///
+/// # Errors
+///
+/// Returns [`CliError::Usage`] if the client has no workspace id, and any error from the request
+/// (see [`CuClient::request`]).
 pub async fn tags(client: &CuClient) -> Result<Value, CliError> {
     let workspace_id = client.workspace_id()?;
     let path = format!("/api/v2/team/{workspace_id}/time_entries/tags");
@@ -174,6 +231,12 @@ pub async fn tags(client: &CuClient) -> Result<Value, CliError> {
     Ok(pass_through(response))
 }
 
+/// Adds `tags` to the given time entries.
+///
+/// # Errors
+///
+/// Returns [`CliError::Usage`] if the client has no workspace id, and any error from the request
+/// (see [`CuClient::request`]).
 pub async fn tag_add(
     client: &CuClient,
     entry_ids: &[String],
@@ -191,6 +254,11 @@ pub async fn tag_add(
 /// Unlike most DELETEs in this CLI, ClickUp's remove-tags-from-time-entries endpoint takes the
 /// ids/tags in a JSON body sent along with the DELETE request rather than query params —
 /// `CuClient::request` supports a body on any HTTP method.
+///
+/// # Errors
+///
+/// Returns [`CliError::Usage`] if the client has no workspace id, and any error from the request
+/// (see [`CuClient::request`]).
 pub async fn tag_remove(
     client: &CuClient,
     entry_ids: &[String],
@@ -205,6 +273,12 @@ pub async fn tag_remove(
     Ok(pass_through(response))
 }
 
+/// Renames a tag used on time entries, optionally changing its foreground and background colors.
+///
+/// # Errors
+///
+/// Returns [`CliError::Usage`] if the client has no workspace id, and any error from the request
+/// (see [`CuClient::request`]).
 pub async fn tag_rename(
     client: &CuClient,
     name: &str,
@@ -250,8 +324,8 @@ mod tests {
         );
 
         let mut args = base_args();
-        args.start_date = Some(1735689600000);
-        args.end_date = Some(1738368000000);
+        args.start_date = Some(1_735_689_600_000);
+        args.end_date = Some(1_738_368_000_000);
         args.assignee = Some("75413867".to_string());
         args.billable = Some(true);
         args.include_task_tags = true;
@@ -280,7 +354,7 @@ mod tests {
 
     #[test]
     fn build_entry_body_leaves_data_untouched_when_flags_absent() {
-        let body = build_entry_body(json!({"start": 1735689600000_i64}), None, None, None);
-        assert_eq!(body, json!({"start": 1735689600000_i64}));
+        let body = build_entry_body(json!({"start": 1_735_689_600_000_i64}), None, None, None);
+        assert_eq!(body, json!({"start": 1_735_689_600_000_i64}));
     }
 }

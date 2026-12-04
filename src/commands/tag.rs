@@ -4,6 +4,11 @@ use crate::client::CuClient;
 use crate::commands::{encode_path_segment, pass_through};
 use crate::error::CliError;
 
+/// Lists the tags defined in a space.
+///
+/// # Errors
+///
+/// Returns any error from the request (see [`CuClient::request`]).
 pub async fn list(client: &CuClient, space_id: &str) -> Result<Value, CliError> {
     let path = format!("/api/v2/space/{space_id}/tag");
     let response = client
@@ -14,6 +19,7 @@ pub async fn list(client: &CuClient, space_id: &str) -> Result<Value, CliError> 
 
 /// Builds the body `tag create` sends: `{"tag": {"name": ..., "tag_fg": ..., "tag_bg": ...}}`,
 /// omitting the color keys when not given.
+#[must_use]
 pub fn build_create_body(name: &str, fg: Option<&str>, bg: Option<&str>) -> Value {
     let mut tag = json!({"name": name});
     if let Some(fg) = fg {
@@ -25,6 +31,11 @@ pub fn build_create_body(name: &str, fg: Option<&str>, bg: Option<&str>) -> Valu
     json!({"tag": tag})
 }
 
+/// Creates a tag in a space, with optional foreground and background colors.
+///
+/// # Errors
+///
+/// Returns any error from the request (see [`CuClient::request`]).
 pub async fn create(
     client: &CuClient,
     space_id: &str,
@@ -40,6 +51,11 @@ pub async fn create(
     Ok(pass_through(response))
 }
 
+/// Updates a space tag with the fields in `data`.
+///
+/// # Errors
+///
+/// Returns any error from the request (see [`CuClient::request`]).
 pub async fn update(
     client: &CuClient,
     space_id: &str,
@@ -56,6 +72,10 @@ pub async fn update(
 
 /// ClickUp's delete returns 204 with no body; synthesize an acknowledgement instead of
 /// surfacing the bare status code.
+///
+/// # Errors
+///
+/// Returns any error from the request (see [`CuClient::request`]).
 pub async fn delete(client: &CuClient, space_id: &str, tag_name: &str) -> Result<Value, CliError> {
     let path = format!("/api/v2/space/{space_id}/tag/{}", encode_tag_name(tag_name));
     client

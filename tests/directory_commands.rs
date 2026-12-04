@@ -11,7 +11,7 @@ async fn user_get_hits_team_user_path() {
     Mock::given(method("GET"))
         .and(path("/api/v2/team/9001/user/75413867"))
         .and(query_param_is_missing("include_shared"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"user": {"id": 75413867}})))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"user": {"id": 75_413_867}})))
         .expect(1)
         .mount(&server)
         .await;
@@ -19,7 +19,7 @@ async fn user_get_hits_team_user_path() {
     let result = user::get(&common::client_for(&server), "75413867", false)
         .await
         .unwrap();
-    assert_eq!(result["user"]["id"], 75413867);
+    assert_eq!(result["user"]["id"], 75_413_867);
 }
 
 #[tokio::test]
@@ -28,7 +28,7 @@ async fn user_get_with_include_shared_adds_query() {
     Mock::given(method("GET"))
         .and(path("/api/v2/team/9001/user/75413867"))
         .and(query_param("include_shared", "true"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"user": {"id": 75413867}})))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"user": {"id": 75_413_867}})))
         .expect(1)
         .mount(&server)
         .await;
@@ -151,14 +151,14 @@ async fn group_create_posts_to_team_group_path() {
     Mock::given(method("POST"))
         .and(path("/api/v2/team/9001/group"))
         .and(body_json(
-            json!({"name": "eng", "members": [75413867, 123]}),
+            json!({"name": "eng", "members": [75_413_867, 123]}),
         ))
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({"id": "grp1"})))
         .expect(1)
         .mount(&server)
         .await;
 
-    let body = group::build_create_body(json!({}), "eng", &[75413867, 123]);
+    let body = group::build_create_body(json!({}), "eng", &[75_413_867, 123]);
     let result = group::create(&common::client_for(&server), body)
         .await
         .unwrap();

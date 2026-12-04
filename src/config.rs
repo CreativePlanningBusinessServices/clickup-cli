@@ -19,6 +19,11 @@ pub struct AccountEntry {
 }
 
 impl Config {
+    /// Loads the config at `path`, or an empty default config if the file does not exist.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`CliError::Usage`] if the file cannot be read or is not valid config TOML.
     pub fn load(path: &Path) -> Result<Config, CliError> {
         if !path.exists() {
             return Ok(Config::default());
@@ -34,18 +39,32 @@ impl Config {
         })
     }
 
+    /// Writes the config to `path`, creating parent directories as needed.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`CliError::Usage`] if a directory cannot be created, the config cannot be
+    /// serialized, or the file cannot be written.
     pub fn save(&self, path: &Path) -> Result<(), CliError> {
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent).map_err(|io_error| {
                 CliError::Usage(format!("cannot create {}: {io_error}", parent.display()))
             })?;
         }
-        let raw = toml::to_string_pretty(self).expect("config serializable");
+        let raw = toml::to_string_pretty(self).map_err(|serialize_error| {
+            CliError::Usage(format!("cannot serialize config: {serialize_error}"))
+        })?;
         std::fs::write(path, raw).map_err(|io_error| {
             CliError::Usage(format!("cannot write {}: {io_error}", path.display()))
         })
     }
 
+    /// Picks the account alias to use: `flag`, else `env_alias`, else the configured default.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`CliError::Usage`] if no alias is selected by any of those, or if the selected
+    /// alias is not a registered account.
     pub fn resolve_alias(
         &self,
         flag: Option<&str>,
@@ -70,6 +89,11 @@ impl Config {
     }
 }
 
+/// Path of the config file in the platform's per-user config directory.
+///
+/// # Errors
+///
+/// Returns [`CliError::Usage`] if the user's home directory cannot be determined.
 pub fn default_config_path() -> Result<PathBuf, CliError> {
     directories::ProjectDirs::from("com", "CreativePlanning", "clickup-cli")
         .map(|project_dirs| project_dirs.config_dir().join("config.toml"))
@@ -141,7 +165,7 @@ mod tests {
         let error = config.resolve_alias(Some("ghost"), None).unwrap_err();
         match error {
             CliError::Usage(message) => {
-                assert!(message.contains("account list"), "got message: {message}")
+                assert!(message.contains("account list"), "got message: {message}");
             }
             other => panic!("expected Usage error, got {other:?}"),
         }

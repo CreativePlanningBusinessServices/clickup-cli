@@ -34,8 +34,8 @@ async fn list_passes_date_window_and_assignee() {
         .await;
 
     let mut args = base_args();
-    args.start_date = Some(1735689600000);
-    args.end_date = Some(1738368000000);
+    args.start_date = Some(1_735_689_600_000);
+    args.end_date = Some(1_738_368_000_000);
     args.assignee = Some("75413867".to_string());
 
     let result = time::list(&common::client_for(&server), &args)
