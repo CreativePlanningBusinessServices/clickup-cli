@@ -11,10 +11,9 @@ human-readable text. Sibling of [`intacct-cli`](../intacct-cli) and modeled on
 
 **Release zip:** download the archive for your platform from the
 [latest release](../../releases/latest), unzip, and put `clickup-cli` on your `PATH`. Prebuilt
-for `aarch64-apple-darwin`, `x86_64-apple-darwin`, and `x86_64-pc-windows-msvc`. This is a
-private repo, so downloading a release asset (and running `clickup-cli update`) needs a GitHub
-token with `repo` scope — set `GITHUB_TOKEN`, or `gh auth token` if you have the `gh` CLI
-authenticated.
+for `aarch64-apple-darwin`, `x86_64-apple-darwin`, `x86_64-pc-windows-msvc`,
+`x86_64-unknown-linux-musl`, and `aarch64-unknown-linux-musl`. The repo is public, so no token is
+needed; set `GITHUB_TOKEN` if `clickup-cli update` hits GitHub's anonymous rate limit.
 
 **From source:**
 
@@ -22,9 +21,35 @@ authenticated.
 cargo install --path .
 ```
 
-Linux has no OS-keyring backend wired up (`keyring` falls back to an in-memory mock, so stored
-credentials do not persist across runs) — macOS and Windows are the supported platforms; Linux
-is CI-only, never a release target.
+### Linux, containers and cloud sessions
+
+The Linux binaries (`x86_64-unknown-linux-musl`, `aarch64-unknown-linux-musl`) are static, so they
+run on any distribution, including Alpine and minimal images.
+
+```bash
+# or, without `gh`, the zip from https://github.com/CreativePlanningBusinessServices/clickup-cli/releases
+gh release download -R CreativePlanningBusinessServices/clickup-cli --pattern "*$(uname -m)-unknown-linux-musl*"
+unzip -o clickup-cli-*.zip && install -m 0755 clickup-cli "$HOME/.local/bin/"
+
+export CLICKUP_CLI_SECRET_STORE=file
+az keyvault secret show --vault-name <vault> --name <secret> --query value -o tsv |
+  clickup-cli account add work --token-stdin
+```
+
+- **Credentials:** Linux has no credential store that works without a desktop login, so commands
+  that need one fail until `CLICKUP_CLI_SECRET_STORE=file` is set. That keeps credentials in
+  `~/.config/clickup-cli/secrets/`, one file each, readable only by you and **not encrypted**.
+  Anything running as the same user can read them, so use a low-privilege credential made for
+  this purpose. To keep them off the disk, mount a tmpfs at `~/.config/clickup-cli`.
+- **Use a personal token** for unattended work. Set `CLICKUP_CLI_TOKEN` or pipe the token with
+  `--token-stdin`. `account add` checks it with ClickUp before saving.
+- **Browser logins** (`--flow oauth`) need a person: add `--paste` and open the printed URL on
+  any machine. ClickUp OAuth tokens do not expire.
+- **Setup scripts:** some cloud environments run the setup script before environment variables
+  are set, and save its files for later sessions. Install the binary there, and add accounts in a
+  step that runs in each session, such as a Claude Code SessionStart hook.
+- **Network:** `HTTPS_PROXY` is honored, and the system CA store is trusted as well as the
+  built-in roots, so a proxy that inspects HTTPS works. Allow `api.clickup.com`.
 
 ## Auth model
 
@@ -175,7 +200,7 @@ CLICKUP_LIVE_ALIAS=<alias> cargo test --test live_smoke -- --ignored --nocapture
 ### Release procedure
 
 Bump the version, commit, then tag and push to trigger the release workflow, which builds, zips,
-and publishes binaries for macOS (arm64/x86_64) and Windows (x86_64):
+and publishes binaries for macOS (arm64/x86_64), Windows (x86_64) and Linux (arm64/x86_64):
 
 ```bash
 # bump `version` in Cargo.toml to X.Y.Z, then:

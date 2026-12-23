@@ -47,12 +47,16 @@ unless overridden with the global `--workspace <id>`. Custom task ids (e.g. `DEV
 ## Bootstrap (once per machine)
 
 ```bash
-export CLICKUP_CLI_TOKEN='<token>'   # or omit to be prompted interactively
+export CLICKUP_CLI_TOKEN='<token>'   # or omit to be prompted, or pipe it with --token-stdin
 clickup-cli account add work --workspace-id 9001   # --workspace-id only needed if the token sees more than one
 clickup-cli account test                           # verifies the token end-to-end
 ```
 
 If the workspace blocks personal API keys (`can_use_public_api_dev_key` errors), bootstrap an
+On Linux (containers, cloud sessions) credentials are only kept when
+`CLICKUP_CLI_SECRET_STORE=file` is set; without it, `auth` errors name the variable. It stores
+them unencrypted, so ask the user before setting it yourself.
+
 OAuth app instead: `clickup-cli account add <alias> --flow oauth --client-id <id>` (secret via
 `CLICKUP_CLI_CLIENT_SECRET` or prompt; browser opens to authorize). `account login <alias>`
 re-runs the flow if the token is revoked.

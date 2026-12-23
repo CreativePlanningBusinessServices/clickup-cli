@@ -30,12 +30,14 @@ pub fn context_for(
     let config = Config::load(&default_config_path()?)?;
     let env_alias = std::env::var("CLICKUP_ACCOUNT").ok();
     let env_base = std::env::var("CLICKUP_API_BASE").ok();
+    // Resolved before the store is opened, so an unknown alias is reported as such everywhere.
+    let alias = config.resolve_alias(account_flag, env_alias.as_deref())?;
     let store = open_store()?;
     context_from(
         &config,
-        account_flag,
+        Some(&alias),
         workspace_flag,
-        env_alias.as_deref(),
+        None,
         env_base.as_deref(),
         store.as_ref(),
     )
