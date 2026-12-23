@@ -1,7 +1,7 @@
 use crate::client::CuClient;
 use crate::config::{Config, default_config_path};
 use crate::error::CliError;
-use crate::secrets::{AccountSecrets, KeyringStore, SecretStore};
+use crate::secrets::{AccountSecrets, SecretStore, open_store};
 
 /// Default ClickUp API base, overridable via `CLICKUP_API_BASE` (sandboxes, proxies, tests).
 pub const DEFAULT_BASE: &str = "https://api.clickup.com";
@@ -30,14 +30,16 @@ pub fn context_for(
     let config = Config::load(&default_config_path()?)?;
     let env_alias = std::env::var("CLICKUP_ACCOUNT").ok();
     let env_base = std::env::var("CLICKUP_API_BASE").ok();
-    let store = KeyringStore;
+    // Resolved before the store is opened, so an unknown alias is reported as such everywhere.
+    let alias = config.resolve_alias(account_flag, env_alias.as_deref())?;
+    let store = open_store()?;
     context_from(
         &config,
-        account_flag,
+        Some(&alias),
         workspace_flag,
-        env_alias.as_deref(),
+        None,
         env_base.as_deref(),
-        &store,
+        store.as_ref(),
     )
 }
 

@@ -14,7 +14,7 @@ use crate::commands::{
 use crate::context::{DEFAULT_BASE, context_for};
 use crate::error::CliError;
 use crate::output;
-use crate::secrets::KeyringStore;
+use crate::secrets::open_store;
 
 #[derive(Parser)]
 #[command(
@@ -219,7 +219,7 @@ pub enum AuthFlowArg {
 pub enum AccountAction {
     /// Add or overwrite an account alias; the first account added becomes the default
     #[command(
-        after_help = "Examples:\n  clickup-cli account add work\n  clickup-cli account add work --workspace-id 9001\n  clickup-cli account add cp --flow oauth --client-id ABC123\n\nSecrets are never flags: set CLICKUP_CLI_TOKEN (personal token) or CLICKUP_CLI_CLIENT_SECRET (oauth), or run interactively to be prompted. The oauth flow opens your browser and needs http://localhost:<port> on the app's redirect URLs."
+        after_help = "Examples:\n  clickup-cli account add work\n  clickup-cli account add work --workspace-id 9001\n  clickup-cli account add cp --flow oauth --client-id ABC123\n\nSecrets are never flags: set CLICKUP_CLI_TOKEN (personal token) or CLICKUP_CLI_CLIENT_SECRET (oauth), pipe a personal token with --token-stdin, or run interactively to be prompted. The oauth flow opens your browser and needs http://localhost:<port> on the app's redirect URLs."
     )]
     Add {
         alias: String,
@@ -229,6 +229,9 @@ pub enum AccountAction {
         /// Credential kind: a personal pk_ token (default) or an OAuth app
         #[arg(long, value_enum, default_value = "token")]
         flow: AuthFlowArg,
+        /// Read the personal token from a line of piped input instead of the env var or prompt
+        #[arg(long = "token-stdin", conflicts_with = "client_id")]
+        token_stdin: bool,
         /// OAuth app client id (oauth flow; prompted for when omitted)
         #[arg(long = "client-id")]
         client_id: Option<String>,
@@ -2766,24 +2769,26 @@ fn dispatch_config(action: &ConfigAction) -> Result<Value, CliError> {
 
 async fn dispatch_account(cli: &Cli, action: &AccountAction) -> Result<Value, CliError> {
     let config_path = crate::config::default_config_path()?;
-    let store = KeyringStore;
     match action {
         AccountAction::Add {
             alias,
             workspace_id,
             flow,
+            token_stdin,
             client_id,
             port,
             paste,
         } => {
+            // Before any prompt or login, which would be wasted if the result could not be saved.
+            let store = open_store()?;
             let base =
                 std::env::var("CLICKUP_API_BASE").unwrap_or_else(|_| DEFAULT_BASE.to_string());
             match flow {
                 AuthFlowArg::Token => {
-                    let token = resolve_token()?;
+                    let token = resolve_token(*token_stdin)?;
                     account::add(
                         &config_path,
-                        &store,
+                        store.as_ref(),
                         &base,
                         alias,
                         token,
@@ -2791,6 +2796,9 @@ async fn dispatch_account(cli: &Cli, action: &AccountAction) -> Result<Value, Cl
                     )
                     .await
                 }
+                AuthFlowArg::Oauth if *token_stdin => Err(CliError::Usage(
+                    "--token-stdin only applies to --flow token".into(),
+                )),
                 AuthFlowArg::Oauth => {
                     let client_id = resolve_client_id(client_id.as_deref())?;
                     let client_secret = resolve_client_secret()?;
@@ -2799,7 +2807,7 @@ async fn dispatch_account(cli: &Cli, action: &AccountAction) -> Result<Value, Cl
                             .await?;
                     account::finish_oauth_add(
                         &config_path,
-                        &store,
+                        store.as_ref(),
                         &base,
                         alias,
                         client_id,
@@ -2814,15 +2822,19 @@ async fn dispatch_account(cli: &Cli, action: &AccountAction) -> Result<Value, Cl
         AccountAction::Login { alias, port, paste } => {
             let base =
                 std::env::var("CLICKUP_API_BASE").unwrap_or_else(|_| DEFAULT_BASE.to_string());
-            let (client_id, client_secret) = account::oauth_client_credentials(&store, alias)?;
+            let store = open_store()?;
+            let (client_id, client_secret) =
+                account::oauth_client_credentials(store.as_ref(), alias)?;
             let access_token =
                 run_oauth_browser_flow(&base, &client_id, &client_secret, *port, *paste).await?;
-            account::store_refreshed_token(&store, alias, access_token)?;
+            account::store_refreshed_token(store.as_ref(), alias, access_token)?;
             Ok(serde_json::json!({"ok": true, "alias": alias, "reauthorized": true}))
         }
         AccountAction::List => account::list(&config_path),
         AccountAction::SetDefault { alias } => account::set_default(&config_path, alias),
-        AccountAction::Remove { alias } => account::remove(&config_path, &store, alias),
+        AccountAction::Remove { alias } => {
+            account::remove(&config_path, open_store()?.as_ref(), alias)
+        }
         AccountAction::Test => {
             let context = context_for(cli.account.as_deref(), cli.workspace.as_deref())?;
             account::test(&context.client, &context.alias).await
@@ -2831,9 +2843,12 @@ async fn dispatch_account(cli: &Cli, action: &AccountAction) -> Result<Value, Cl
 }
 
 /// The token is never accepted as a CLI flag — that would leak it into shell history and
-/// `ps` output. Resolution order: env var (for CI/non-interactive use), then a hidden
-/// interactive prompt.
-fn resolve_token() -> Result<String, CliError> {
+/// `ps` output. Resolution order: stdin when asked for, env var (for CI/non-interactive use),
+/// then a hidden interactive prompt.
+fn resolve_token(from_stdin: bool) -> Result<String, CliError> {
+    if from_stdin {
+        return read_piped_secret("token");
+    }
     if let Ok(token) = std::env::var("CLICKUP_CLI_TOKEN") {
         return Ok(token);
     }
@@ -2842,8 +2857,25 @@ fn resolve_token() -> Result<String, CliError> {
             .map_err(|read_error| CliError::Usage(format!("failed to read token: {read_error}")));
     }
     Err(CliError::Usage(
-        "set CLICKUP_CLI_TOKEN or run interactively to be prompted".into(),
+        "set CLICKUP_CLI_TOKEN, pipe the token with --token-stdin, or run interactively to be prompted"
+            .into(),
     ))
+}
+
+/// Reads one secret from a line of piped input, e.g. straight from a secret manager. An empty line
+/// is an error, so a failed upstream command cannot store a blank secret.
+fn read_piped_secret(label: &str) -> Result<String, CliError> {
+    let mut line = String::new();
+    std::io::stdin()
+        .read_line(&mut line)
+        .map_err(|read_error| {
+            CliError::Usage(format!("cannot read {label} from stdin: {read_error}"))
+        })?;
+    let secret = line.trim();
+    if secret.is_empty() {
+        return Err(CliError::Usage(format!("no {label} on stdin")));
+    }
+    Ok(secret.to_string())
 }
 
 fn resolve_client_id(flag: Option<&str>) -> Result<String, CliError> {
